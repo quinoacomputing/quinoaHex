@@ -16,6 +16,11 @@ target_include_directories(Base PUBLIC
                            ${BRIGAND_INCLUDE_DIRS}
                            ${CBLAS_INCLUDE_DIRS})
 
+target_link_libraries(Base PUBLIC
+                      ${BACKWARD_LIBRARIES}
+                      ${CBLAS_LIBRARIES}
+                      ${LAPACKE_LIBRARIES})
+
 target_compile_definitions(Base PUBLIC QUINOA_DISABLE_CHARM)
 
 set_target_properties(Base PROPERTIES LIBRARY_OUTPUT_NAME quinoa_base)

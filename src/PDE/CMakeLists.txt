@@ -26,6 +26,10 @@ target_include_directories(PDE PUBLIC
                            ${CBLAS_INCLUDE_DIRS}
                            ${PROJECT_BINARY_DIR}/../Main)
 
+target_link_libraries(PDE PUBLIC
+                      ${CBLAS_LIBRARIES}
+                      ${LAPACKE_LIBRARIES})
+
 target_compile_definitions(PDE PUBLIC QUINOA_DISABLE_CHARM)
 
 set_target_properties(PDE PROPERTIES

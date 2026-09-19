@@ -17,6 +17,11 @@ target_include_directories(InciterHexControl PUBLIC
                            ${SOL2_INCLUDE_DIRS}
                            ${PROJECT_BINARY_DIR}/../Main)
 
+target_link_libraries(InciterHexControl PUBLIC
+                      ${BACKWARD_LIBRARIES}
+                      ${CBLAS_LIBRARIES}
+                      ${LAPACKE_LIBRARIES})
+
 target_compile_definitions(InciterHexControl PUBLIC QUINOA_DISABLE_CHARM)
 
 set_target_properties(InciterHexControl PROPERTIES
