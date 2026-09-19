@@ -12,6 +12,7 @@
 #include <ostream>
 #include <set>
 #include <type_traits>
+#include <limits>
 
 #include "QuinoaConfig.hpp"
 

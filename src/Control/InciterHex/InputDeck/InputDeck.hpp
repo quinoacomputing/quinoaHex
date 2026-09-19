@@ -16,6 +16,7 @@
 
 #include <getopt.h>
 #include <set>
+#include <limits>
 #include "NoWarning/set.hpp"
 #include "Types.hpp"
 #include "TaggedTuple.hpp"

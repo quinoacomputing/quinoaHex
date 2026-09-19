@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <ratio>
 #include <cmath>
+#include <limits>
 
 #include "Timer.hpp"
 

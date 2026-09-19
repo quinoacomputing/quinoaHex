@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <vector>
+#include <limits>
 #include "NoWarning/cblas.hpp"
 
 #include "Types.hpp"

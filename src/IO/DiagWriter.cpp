@@ -13,6 +13,7 @@
 
 #include <iostream>
 #include <iomanip>
+#include <limits>
 
 #include "DiagWriter.hpp"
 

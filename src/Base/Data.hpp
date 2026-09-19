@@ -19,6 +19,7 @@
 #include <vector>
 #include <set>
 #include <algorithm>
+#include <limits>
 
 #include "Types.hpp"
 #include "Exception.hpp"
