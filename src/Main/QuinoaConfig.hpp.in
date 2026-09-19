@@ -1,0 +1,35 @@
+// *****************************************************************************
+/*!
+  \file      src/Main/QuinoaConfig.hpp
+  \copyright 2026-     Triad National Security, LLC.
+             All rights reserved. See the LICENSE file for details.
+  \brief     QuinoaHex configuration imported from cmake
+  \details   QuinoaHex configuration imported from cmake.
+  \see       src/CMakeLists.txt
+ */
+// *****************************************************************************
+#ifndef QuinoaConfig_h
+#define QuinoaConfig_h
+
+#include <iosfwd>
+
+#include "QuinoaBuildConfig.hpp"
+
+namespace tk {
+
+// Accessor declarations as strings of configuration values imported from cmake
+
+std::string quinoahex_version();
+std::string git_commit();
+std::string copyright();
+std::string license();
+std::string mpi_compiler();
+std::string compiler();
+std::string build_hostname();
+std::string build_type();
+std::string build_date();
+std::string inciter_executable();
+
+} // tk::
+
+#endif // QuinoaConfig_h

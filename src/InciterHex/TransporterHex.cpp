@@ -1,0 +1,415 @@
+// *****************************************************************************
+/*!
+  \file      src/InciterHex/TransporterHex.cpp
+  \copyright 2026-     Triad National Security, LLC.
+             All rights reserved. See the LICENSE file for details.
+  \brief     TransporterHex drives inciterhex, AMReX-based Inciter tool
+  \details   TransporterHex drives inciterhex, the plain-executable,
+    AMReX-based counterpart of Inciter's Transporter.
+*/
+// *****************************************************************************
+
+#include <ctime>
+#include <unistd.h>
+#include <algorithm>
+#include <limits>
+
+#include "NoWarning/AMReX.hpp"
+#include "NoWarning/AMReX_Print.hpp"
+#include "TransporterHex.hpp"
+
+#include "QuinoaConfig.hpp"
+#include "Exception.hpp"
+
+using inciterhex::TransporterHex;
+
+TransporterHex::TransporterHex(
+  const tk::Print& print,
+  const inciter::ctr::InputDeck& inputdeck,
+  int argc, char** argv ) :
+  m_print( print ),
+  m_inputdeck( inputdeck ),
+  m_domainGeom(),
+  m_decompBoxArray(),
+  m_decompMap(),
+  m_bcrec(),
+  m_timer(),
+  m_scheme(),
+  m_initL2res( 0.0 )
+// *****************************************************************************
+//  Constructor
+//! \param[in] print Pretty printer
+//! \param[in] inputdeck Parsed input deck
+//! \param[in] argc Number of command-line arguments
+//! \param[in] argv Command-line arguments
+// *****************************************************************************
+{
+  // Real Transporter is only ever constructed once, by Charm++'s main chare
+  // on PE 0. inciterhex has no main chare: every MPI rank runs this
+  // constructor, so screen output (but not domain-decomposition setup,
+  // which every rank needs) must be explicitly restricted to rank 0 to
+  // avoid every rank printing the same banners/config/domain info.
+  const bool doprint = amrex::ParallelDescriptor::IOProcessor();
+
+  if (doprint) {
+    m_print.headerInciter();
+    echoBuildEnv( "inciterhex" );
+    echoRunEnv( argc, argv );
+    echoInputDeck();
+  }
+
+  // If the desired max number of time steps is larger than zero, and the
+  // termination time is larger than the initial time, and the constant time
+  // step size (if that is used) is smaller than the duration of the time to
+  // be simulated, we have work to do, otherwise, finish right away.
+  if ( !workToDo() ) {
+    if (doprint) m_print << "\nNo time stepping requested. Exiting.\n\n";
+  } else {
+    createPartitioner( doprint );
+    m_scheme->setup( m_decompBoxArray, m_decompMap );
+    diagHeader( doprint );
+    // Seed the baseline residual (it=0, not written), then exercise the
+    // diagnostics-write plumbing once (it=1) ahead of a real time-stepping
+    // loop. Real inciter would call diagnostics() every
+    // tag::diagnostics,tag::interval steps from within that loop.
+    const auto t0 = m_inputdeck.get< tag::t0 >();
+    const auto dt = m_inputdeck.get< tag::dt >();
+    diagnostics( 0, t0, dt, doprint );
+    diagnostics( 1, t0, dt, doprint );
+  }
+}
+
+std::string
+TransporterHex::workdir()
+// *****************************************************************************
+// Wrapper for POSIX API's getcwd() from unistd.h
+//! \return A stirng containing the current working directory
+// *****************************************************************************
+{
+  char cwd[1024];
+
+  if ( getcwd(cwd, sizeof(cwd)) != nullptr )
+    return std::string( cwd );
+  else
+    Throw( "Error from POSIX API's getcwd()" );
+}
+
+std::string
+TransporterHex::curtime()
+// *****************************************************************************
+//  Wrapper for the standard C library's gettimeofday() from
+//! \return A stirng containing the current date and time
+// *****************************************************************************
+{
+  time_t current_time;
+  char* c_time_string;
+
+  // Obtain current time as seconds elapsed since the Epoch
+  current_time = time( nullptr );
+
+  if (current_time == static_cast<time_t>(-1))
+    Throw( "Failure to compute the current time" );
+
+  // Convert to local time format
+  c_time_string = ctime(&current_time);
+
+  if (c_time_string == nullptr)
+    Throw( "Failure to convert the current time" );
+
+  // Convert to std::string and remove trailing newline
+  std::string str( c_time_string );
+  str.erase( std::remove(str.begin(), str.end(), '\n'), str.end() );
+
+  return str;
+}
+
+void
+TransporterHex::echoBuildEnv( const std::string& executable ) const
+// *****************************************************************************
+//  Echo build environment
+//! \details Echo information read from build_dir/Base/Config.h filled by
+//!    CMake based on src/Main/Config.h.in.
+//! \param[in] executable Name of the executable
+// *****************************************************************************
+{
+  m_print.section( "Build environment" );
+  m_print.item( "Hostname", tk::build_hostname() );
+  m_print.item( "Executable", executable );
+  auto sha1 = tk::git_commit();
+  if (sha1.find("NOTFOUND") == std::string::npos)
+    m_print.item( "Revision SHA1", sha1 );
+  m_print.item( "CMake build type", tk::build_type() );
+
+#ifdef NDEBUG
+  m_print.item( "Asserts", "off (turn on: CMAKE_BUILD_TYPE=DEBUG)" );
+#else
+  m_print.item( "Asserts", "on (turn off: CMAKE_BUILD_TYPE=RELEASE)" );
+#endif
+
+  m_print.item( "MPI C++ wrapper", tk::mpi_compiler() );
+  m_print.item( "Underlying C++ compiler", tk::compiler() );
+  m_print.item( "Build date", tk::build_date() );
+}
+
+void
+TransporterHex::echoRunEnv( int argc, char** argv ) const
+// *****************************************************************************
+//  Echo runtime environment
+//! \param[in] argc Number of command-line arguments to executable
+//! \param[in] argv C-style string array to command-line arguments to
+//!   executable
+// *****************************************************************************
+{
+  m_print.section( "Run-time environment" );
+
+  m_print.item( "Date, time", curtime() );
+  m_print.item( "Work directory", workdir() );
+  m_print.item( "Executable (relative to work dir)", argv[0] );
+
+  m_print.item( "Command line arguments" );
+  m_print << '\'';
+  if (argc>1) {
+    for (auto i=1; i<argc-1; ++i) {
+      m_print << std::string( argv[i] ) + ' ';
+    }
+    m_print << std::string( argv[argc-1] );
+  }
+  m_print << "'\n";
+
+  m_print.item( "Number of processing elements",
+                std::to_string( amrex::ParallelDescriptor::NProcs() ) );
+}
+
+void
+TransporterHex::echoInputDeck() const
+// *****************************************************************************
+//  Echo essential parsed input deck configuration to screen
+// *****************************************************************************
+{
+  m_print.part( "Problem" );
+
+  if ( !m_inputdeck.get< tag::title >().empty() )
+    m_print.title( m_inputdeck.get< tag::title >() );
+
+  const auto nstep = m_inputdeck.get< tag::nstep >();
+  const auto t0 = m_inputdeck.get< tag::t0 >();
+  const auto term = m_inputdeck.get< tag::term >();
+  const auto constdt = m_inputdeck.get< tag::dt >();
+  const auto cfl = m_inputdeck.get< tag::cfl >();
+
+  m_print.section( "Discretization parameters" );
+  m_print.item( "Number of time steps", nstep );
+  m_print.item( "Start time", t0 );
+  m_print.item( "Terminate time", term );
+
+  if (constdt > std::numeric_limits< tk::real >::epsilon())
+    m_print.item( "Constant time step size", constdt );
+  else if (cfl > std::numeric_limits< tk::real >::epsilon())
+    m_print.item( "CFL coefficient", cfl );
+
+  const auto& meshes = m_inputdeck.get< tag::mesh >();
+  const auto& depvars = m_inputdeck.get< tag::depvar >();
+  for (std::size_t i=0; i<meshes.size(); ++i) {
+    m_print.item( "Dependent var name and assoc. mesh", std::string{depvars[i]}
+      + " - " + meshes[i].get< tag::filename >() );
+  }
+
+  m_print.endpart();
+}
+
+int
+TransporterHex::bcType( const std::string& bc )
+// *****************************************************************************
+//  Translate a deck BC-type keyword to an AMReX BCType
+//! \param[in] bc BC-type keyword as configured in the input deck
+//! \return Matching amrex::BCType::mathematicalBndryTypes enum value
+// *****************************************************************************
+{
+  if (bc == "dirichlet") return amrex::BCType::ext_dir;
+  else if (bc == "symmetry") return amrex::BCType::reflect_even;
+  else if (bc == "outflow") return amrex::BCType::foextrap;
+  else if (bc == "periodic") return amrex::BCType::int_dir;
+  else Throw( "Unknown boundary condition type: '" + bc + "'" );
+}
+
+void
+TransporterHex::createPartitioner( bool doprint )
+// *****************************************************************************
+//  Create domain decomposition and boundary conditions
+//! \details This is inciterhex's AMReX-native counterpart of Transporter's
+//!   createPartitioner(): instead of partitioning an unstructured mesh via
+//!   Zoltan2, AMReX decomposes a structured/Cartesian box domain into boxes
+//!   distributed across ranks, and boundary conditions are configured per
+//!   domain face instead of per mesh sideset.
+//! \param[in] doprint True if this rank should echo the configuration
+// *****************************************************************************
+{
+  m_scheme.emplace( m_inputdeck.get< tag::scheme >(),
+                    m_inputdeck.get< tag::pde >(),
+                    m_inputdeck.get< tag::multimat, tag::problem >(),
+                    m_inputdeck );
+
+  const auto& mesh = m_inputdeck.get< tag::mesh >()[0];
+  const auto& ext = mesh.get< tag::extents >();
+  const auto& nc = mesh.get< tag::ncells >();
+  const auto& bc = m_inputdeck.get< tag::bc >()[0];
+
+  std::array< std::string, 6 > face{{ bc.get< tag::bc_xlo >(),
+                                       bc.get< tag::bc_xhi >(),
+                                       bc.get< tag::bc_ylo >(),
+                                       bc.get< tag::bc_yhi >(),
+                                       bc.get< tag::bc_zlo >(),
+                                       bc.get< tag::bc_zhi >() }};
+
+  amrex::RealBox rb( { ext[0], ext[2], ext[4] }, { ext[1], ext[3], ext[5] } );
+
+  amrex::Box bx( amrex::IntVect(0,0,0),
+                 amrex::IntVect( static_cast<int>(nc[0])-1,
+                                 static_cast<int>(nc[1])-1,
+                                 static_cast<int>(nc[2])-1 ) );
+
+  amrex::Array< int, AMREX_SPACEDIM > isper{{
+    face[0] == "periodic" ? 1 : 0,
+    face[2] == "periodic" ? 1 : 0,
+    face[4] == "periodic" ? 1 : 0 }};
+
+  m_domainGeom = amrex::Geometry( bx, rb, /* coord = */ 0, isper );
+
+  m_decompBoxArray = amrex::BoxArray( bx );
+  m_decompBoxArray.maxSize( 32 );
+
+  m_decompMap = amrex::DistributionMapping( m_decompBoxArray );
+
+  // One BCRec (per solved field component; a single component for now, since
+  // DOF/PDE-system wiring is not yet ported) translating the deck's 6
+  // per-face BC keywords to AMReX's per-direction lo/hi BCType. Periodic
+  // faces are handled by m_domainGeom's periodicity and are not consulted
+  // here.
+  m_bcrec.resize( 1 );
+  for (std::size_t dir=0; dir<AMREX_SPACEDIM; ++dir) {
+    m_bcrec[0].setLo( static_cast<int>(dir), isper[dir] ? amrex::BCType::int_dir
+                                       : bcType( face[2*dir] ) );
+    m_bcrec[0].setHi( static_cast<int>(dir), isper[dir] ? amrex::BCType::int_dir
+                                       : bcType( face[2*dir+1] ) );
+  }
+
+  if (doprint) echoDomain();
+}
+
+void
+TransporterHex::echoDomain() const
+// *****************************************************************************
+//  Echo domain decomposition and boundary conditions to screen
+// *****************************************************************************
+{
+  const auto& mesh = m_inputdeck.get< tag::mesh >()[0];
+  const auto& ext = mesh.get< tag::extents >();
+  const auto& nc = mesh.get< tag::ncells >();
+  const auto& bc = m_inputdeck.get< tag::bc >()[0];
+
+  m_print.section( "Domain decomposition" );
+  m_print.item( "Domain extents (xlo,xhi,ylo,yhi,zlo,zhi)",
+    std::to_string(ext[0]) + ',' + std::to_string(ext[1]) + ',' +
+    std::to_string(ext[2]) + ',' + std::to_string(ext[3]) + ',' +
+    std::to_string(ext[4]) + ',' + std::to_string(ext[5]) );
+  m_print.item( "Number of cells (nx,ny,nz)",
+    std::to_string(nc[0]) + ',' + std::to_string(nc[1]) + ',' +
+    std::to_string(nc[2]) );
+  m_print.item( "Number of boxes",
+                std::to_string( m_decompBoxArray.size() ) );
+  m_print.item( "Number of processing elements",
+                std::to_string( amrex::ParallelDescriptor::NProcs() ) );
+
+  m_print.section( "Boundary conditions" );
+  m_print.item( "Low-x face (bc_xlo)", bc.get< tag::bc_xlo >() );
+  m_print.item( "High-x face (bc_xhi)", bc.get< tag::bc_xhi >() );
+  m_print.item( "Low-y face (bc_ylo)", bc.get< tag::bc_ylo >() );
+  m_print.item( "High-y face (bc_yhi)", bc.get< tag::bc_yhi >() );
+  m_print.item( "Low-z face (bc_zlo)", bc.get< tag::bc_zlo >() );
+  m_print.item( "High-z face (bc_zhi)", bc.get< tag::bc_zhi >() );
+}
+
+bool
+TransporterHex::workToDo() const
+// *****************************************************************************
+//  Query whether there is any time stepping work to do
+//! \return True if there is time-stepping work to do
+// *****************************************************************************
+{
+  const auto nstep = m_inputdeck.get< tag::nstep >();
+  const auto t0 = m_inputdeck.get< tag::t0 >();
+  const auto term = m_inputdeck.get< tag::term >();
+  const auto constdt = m_inputdeck.get< tag::dt >();
+
+  return nstep != 0 && term > t0 && constdt < term-t0;
+}
+
+void
+TransporterHex::diagHeader( bool doprint ) const
+// *****************************************************************************
+//  Write diagnostics file header
+//! \param[in] doprint True if this rank should write the file
+// *****************************************************************************
+{
+  if (!doprint) return;
+
+  const auto& diag = m_inputdeck.get< tag::diagnostics >();
+
+  tk::DiagWriter dw( "diag", diag.get< tag::format >(),
+                      diag.get< tag::precision >() );
+
+  std::vector< std::string > names{ "L2(u)", "L2(u-IC)", "L2(du)", "mE" };
+
+  dw.header( names );
+}
+
+void
+TransporterHex::diagnostics( uint64_t it, tk::real t, tk::real dt,
+                              bool doprint )
+// *****************************************************************************
+//  Compute and write one row of diagnostics
+//! \param[in] it Iteration count
+//! \param[in] t Physical time
+//! \param[in] dt Time step size
+//! \param[in] doprint True if this rank should write the file
+//! \details amrex::MultiFab::norm2() reduces across ranks internally, so,
+//!   unlike real Transporter, no Charm++-style reduction target is needed
+//!   here to compute the (unnormalized) L2 norm of the solution.
+// *****************************************************************************
+{
+  const auto l2u = m_scheme->solutionVec().norm2( 0 );
+
+  if (it == 0) {
+    // Seed the baseline residual on the first call; not itself written.
+    m_initL2res = l2u;
+    return;
+  }
+
+  if (!doprint) return;
+
+  const auto& diag = m_inputdeck.get< tag::diagnostics >();
+
+  tk::DiagWriter dw( "diag", diag.get< tag::format >(),
+                      diag.get< tag::precision >(), std::ios_base::app );
+
+  // No time-stepping history exists yet, so error/residual columns are
+  // placeholders until real time stepping is ported.
+  std::vector< tk::real > diagnostics{ l2u, 0.0, 0.0, 0.0 };
+
+  dw.diag( it, t, dt, diagnostics );
+}
+
+void
+TransporterHex::finish() const
+// *****************************************************************************
+//  Finish time stepping: print total runtime, close out the run
+// *****************************************************************************
+{
+  if (!amrex::ParallelDescriptor::IOProcessor()) return;
+
+  std::vector< std::pair< std::string, tk::Timer::Watch > > timestamp;
+  timestamp.emplace_back( "Total runtime", m_timer.hms() );
+
+  m_print.time( "Timers (h:m:s)", timestamp );
+  m_print.endpart();
+}

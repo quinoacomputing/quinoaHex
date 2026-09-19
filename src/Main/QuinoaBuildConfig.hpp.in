@@ -1,0 +1,13 @@
+#ifndef QuinoaBuildConfig_h
+#define QuinoaBuildConfig_h
+#cmakedefine HAS_BACKWARD
+#cmakedefine01 BACKWARD_HAS_UNWIND
+#cmakedefine01 BACKWARD_HAS_BACKTRACE
+#cmakedefine01 BACKWARD_HAS_BACKTRACE_SYMBOL
+#cmakedefine01 BACKWARD_HAS_DW
+#cmakedefine01 BACKWARD_HAS_BFD
+#cmakedefine01 BACKWARD_HAS_DWARF
+#cmakedefine EXCEPTIONS_WRITE_TO_CERR
+#cmakedefine FIELD_DATA_LAYOUT_AS_FIELD_MAJOR
+#cmakedefine FIELD_DATA_LAYOUT_AS_EQUATION_MAJOR
+#endif // QuinoaBuildConfig_h

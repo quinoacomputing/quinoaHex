@@ -1,0 +1,91 @@
+// *****************************************************************************
+/*!
+  \file      src/PDE/PDE.hpp
+  \copyright 2026-     Triad National Security, LLC.
+             All rights reserved. See the LICENSE file for details.
+  \brief     Polymorphic PDE wrapper for inciterhex
+  \details   PDE is inciterhex's counterpart of Inciter's DGPDE
+    (src/PDE/DGPDE.hpp): a Sean-Parent-style concept/model type-erasure
+    wrapper (mirroring the shape of HexScheme) holding an actual PDE
+    object, invoked via ordinary synchronous method calls.
+*/
+// *****************************************************************************
+#ifndef PDE_h
+#define PDE_h
+
+#include <cstddef>
+#include <memory>
+
+#include "NoWarning/AMReX_MultiFab.hpp"
+#include "InciterHex/Options/PDE.hpp"
+#include "InciterHex/Options/Problem.hpp"
+#include "InciterHex/InputDeck/InputDeck.hpp"
+
+namespace inciterhex {
+
+//! Polymorphic PDE wrapper
+class PDE {
+
+  public:
+    //! Constructor: type-erase a concrete PDE class T
+    template< class T >
+    explicit PDE( T x ) :
+      self( std::make_unique< Model<T> >( std::move(x) ) ) {}
+
+    //! \brief Constructor: create the PDE configured by the given PDE and
+    //!   problem type
+    //! \details Only multimat is supported today. Adding a second PDE
+    //!   later means adding one more concrete class and one more branch
+    //!   in PDE.cpp.
+    explicit PDE( inciter::ctr::PDEType pde,
+                     inciter::ctr::ProblemType problem,
+                     const inciter::ctr::InputDeck& inputdeck );
+
+    //! Copy constructor and assignment are disabled: concrete PDEs may
+    //! own non-copyable state (e.g. amrex::MultiFab)
+    PDE( const PDE& ) = delete;
+    PDE& operator=( const PDE& ) = delete;
+    //! Move constructor
+    PDE( PDE&& ) noexcept = default;
+    //! Move assignment
+    PDE& operator=( PDE&& ) noexcept = default;
+
+    //! Set initial conditions in the solution state
+    void initialize( amrex::MultiFab& u ) const { self->initialize( u ); }
+
+    //! Number of scalar components in this PDE system
+    std::size_t ncomp() const { return self->ncomp(); }
+
+  private:
+    //! Concept is a pure virtual base class specifying the concrete PDE
+    //! interface, used polymorphically
+    struct Concept {
+      Concept() = default;
+      virtual ~Concept() = default;
+      virtual void initialize( amrex::MultiFab& u ) const = 0;
+      virtual std::size_t ncomp() const = 0;
+    };
+
+    //! Model models the Concept above by deriving from it and overriding
+    //! its virtual functions
+    template< class T >
+    struct Model : Concept {
+      explicit Model( T x ) : data( std::move(x) ) {}
+      void initialize( amrex::MultiFab& u ) const override
+      { data.initialize( u ); }
+      std::size_t ncomp() const override { return data.ncomp(); }
+      T data;
+    };
+
+    //! \brief Create the concept-model wrapping the configured PDE
+    static std::unique_ptr< Concept >
+      makeConcept( inciter::ctr::PDEType pde,
+                   inciter::ctr::ProblemType problem,
+                   const inciter::ctr::InputDeck& inputdeck );
+
+    std::unique_ptr< Concept > self;    //!< Base pointer used polymorphically
+};
+
+} // inciterhex::
+
+#endif // PDE_h

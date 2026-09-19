@@ -1,0 +1,42 @@
+// *****************************************************************************
+/*!
+  \file      src/Main/QuinoaConfig.cpp
+  \copyright 2026-     Triad National Security, LLC.
+             All rights reserved. See the LICENSE file for details.
+  \brief     QuinoaHex configuration imported from cmake
+  \details   QuinoaHex configuration imported from cmake.
+  \see       src/CMakeLists.txt
+*/
+// *****************************************************************************
+
+#include <string>
+
+#include "QuinoaConfig.hpp"
+
+namespace tk {
+
+#define QUINOAHEX_VERSION            "@MAJOR_VER@.@MINOR_VER@"
+#define COPYRIGHT                    "@COPYRIGHT@"
+#define LICENSE                      "@LICENSE@"
+#define GIT_COMMIT                   "@GIT_SHA1@"
+#define MPI_COMPILER                 "@MPI_COMPILER@"
+#define COMPILER                     "@COMPILER@"
+#define BUILD_HOSTNAME               "@HOSTNAME@"
+#define BUILD_TYPE                   "@BUILD_TYPE@"
+#define BUILD_DATE                   "@BUILD_DATE@"
+#define INCITER_EXECUTABLE           "inciterhex"
+
+// Accessor definitions as strings of configuration values imported from cmake
+
+std::string quinoahex_version() { return QUINOAHEX_VERSION; }
+std::string git_commit() { return GIT_COMMIT; }
+std::string copyright() { return COPYRIGHT; }
+std::string license() { return LICENSE; }
+std::string mpi_compiler() { return MPI_COMPILER; }
+std::string compiler() { return COMPILER; }
+std::string build_hostname() { return BUILD_HOSTNAME; }
+std::string build_type() { return BUILD_TYPE; }
+std::string build_date() { return BUILD_DATE; }
+std::string inciter_executable() { return INCITER_EXECUTABLE; }
+
+} // tk::
