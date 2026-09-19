@@ -12,6 +12,7 @@
 #ifndef InciterAMRInitialOptions_h
 #define InciterAMRInitialOptions_h
 
+#include <cstdint>
 #include <brigand/sequences/list.hpp>
 #include <brigand/algorithms/for_each.hpp>
 

@@ -12,6 +12,7 @@
 #ifndef SchemeOptions_h
 #define SchemeOptions_h
 
+#include <cstdint>
 #include <brigand/sequences/list.hpp>
 
 #include "Toggle.hpp"

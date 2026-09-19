@@ -12,6 +12,7 @@
 #ifndef InciterAMRErrorOptions_h
 #define InciterAMRErrorOptions_h
 
+#include <cstdint>
 #include <brigand/sequences/list.hpp>
 
 #include "Toggle.hpp"

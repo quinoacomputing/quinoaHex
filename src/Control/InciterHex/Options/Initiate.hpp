@@ -12,6 +12,7 @@
 #ifndef InitiateOptions_h
 #define InitiateOptions_h
 
+#include <cstdint>
 #include <brigand/sequences/list.hpp>
 
 #include "Toggle.hpp"

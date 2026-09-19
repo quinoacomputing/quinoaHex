@@ -12,6 +12,7 @@
 #ifndef FluxOptions_h
 #define FluxOptions_h
 
+#include <cstdint>
 #include <brigand/sequences/list.hpp>
 
 #include "Toggle.hpp"

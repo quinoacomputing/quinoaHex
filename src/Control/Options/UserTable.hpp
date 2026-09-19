@@ -12,6 +12,7 @@
 #ifndef UserTableOptions_h
 #define UserTableOptions_h
 
+#include <cstdint>
 #include <brigand/sequences/list.hpp>
 
 #include "Toggle.hpp"

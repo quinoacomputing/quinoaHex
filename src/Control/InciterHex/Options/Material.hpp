@@ -12,6 +12,7 @@
 #ifndef MaterialOptions_h
 #define MaterialOptions_h
 
+#include <cstdint>
 #include <brigand/sequences/list.hpp>
 
 #include "Toggle.hpp"

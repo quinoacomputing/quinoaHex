@@ -12,6 +12,7 @@
 #ifndef LimiterOptions_h
 #define LimiterOptions_h
 
+#include <cstdint>
 #include <brigand/sequences/list.hpp>
 
 #include "Toggle.hpp"

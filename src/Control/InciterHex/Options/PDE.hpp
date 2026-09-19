@@ -12,6 +12,7 @@
 #ifndef InciterPDEOptions_h
 #define InciterPDEOptions_h
 
+#include <cstdint>
 #include <brigand/sequences/list.hpp>
 
 #include "TaggedTuple.hpp"

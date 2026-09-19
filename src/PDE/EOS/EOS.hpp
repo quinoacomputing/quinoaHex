@@ -12,6 +12,7 @@
 #ifndef EOS_h
 #define EOS_h
 
+#include <cstdint>
 #include <variant>
 
 #include "InciterHex/Options/Material.hpp"
