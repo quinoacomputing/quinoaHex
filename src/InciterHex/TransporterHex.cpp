@@ -35,9 +35,11 @@ TransporterHex::TransporterHex(
   m_bcrec(),
   m_timer(),
   m_scheme(),
-  m_initL2res( 0.0 )
+  m_initL2res( 0.0 ),
+  m_t( 0.0 ),
+  m_it( 0 )
 // *****************************************************************************
-//  Constructor
+// Constructor
 //! \param[in] print Pretty printer
 //! \param[in] inputdeck Parsed input deck
 //! \param[in] argc Number of command-line arguments
@@ -66,17 +68,44 @@ TransporterHex::TransporterHex(
     if (doprint) m_print << "\nNo time stepping requested. Exiting.\n\n";
   } else {
     createPartitioner( doprint );
-    m_scheme->setup( m_decompBoxArray, m_decompMap );
+    m_scheme->setup( m_decompBoxArray, m_decompMap, m_domainGeom );
     diagHeader( doprint );
-    // Seed the baseline residual (it=0, not written), then exercise the
-    // diagnostics-write plumbing once (it=1) ahead of a real time-stepping
-    // loop. Real inciter would call diagnostics() every
-    // tag::diagnostics,tag::interval steps from within that loop.
-    const auto t0 = m_inputdeck.get< tag::t0 >();
-    const auto dt = m_inputdeck.get< tag::dt >();
-    diagnostics( 0, t0, dt, doprint );
-    diagnostics( 1, t0, dt, doprint );
+    timeStep( doprint );
   }
+}
+
+void
+TransporterHex::timeStep( bool doprint )
+// *****************************************************************************
+// Advance the solution in time until termination
+//! \param[in] doprint True if this rank should write diagnostics
+// *****************************************************************************
+{
+  const auto t0 = m_inputdeck.get< tag::t0 >();
+  const auto term = m_inputdeck.get< tag::term >();
+  const auto nstep = m_inputdeck.get< tag::nstep >();
+  const auto cfl = m_inputdeck.get< tag::cfl >();
+  const auto diagfreq = m_inputdeck.get< tag::diagnostics, tag::interval >();
+
+  m_it = 0;
+  m_t = t0;
+  diagnostics( m_it, m_t, 0.0, doprint );  // seed baseline residual (unwritten)
+  tk::real dt_prev(0.0);
+
+  while (m_it < nstep && m_t < term) {
+    auto dt = cfl * m_scheme->dt();
+    // Truncate the size of the last time step to avoid overstepping term
+    if (m_t+dt > term) dt = term - m_t;
+    m_scheme->step( m_t, dt );
+    ++m_it;
+    m_t += dt;
+    if (m_it % diagfreq == 0 || m_it == 1)
+      diagnostics( m_it, m_t, dt, doprint );
+
+    dt_prev = dt;
+  }
+
+  finish(dt_prev);
 }
 
 std::string
@@ -97,7 +126,7 @@ TransporterHex::workdir()
 std::string
 TransporterHex::curtime()
 // *****************************************************************************
-//  Wrapper for the standard C library's gettimeofday() from
+// Wrapper for the standard C library's gettimeofday() from
 //! \return A stirng containing the current date and time
 // *****************************************************************************
 {
@@ -126,7 +155,7 @@ TransporterHex::curtime()
 void
 TransporterHex::echoBuildEnv( const std::string& executable ) const
 // *****************************************************************************
-//  Echo build environment
+// Echo build environment
 //! \details Echo information read from build_dir/Base/Config.h filled by
 //!    CMake based on src/Main/Config.h.in.
 //! \param[in] executable Name of the executable
@@ -154,7 +183,7 @@ TransporterHex::echoBuildEnv( const std::string& executable ) const
 void
 TransporterHex::echoRunEnv( int argc, char** argv ) const
 // *****************************************************************************
-//  Echo runtime environment
+// Echo runtime environment
 //! \param[in] argc Number of command-line arguments to executable
 //! \param[in] argv C-style string array to command-line arguments to
 //!   executable
@@ -183,7 +212,7 @@ TransporterHex::echoRunEnv( int argc, char** argv ) const
 void
 TransporterHex::echoInputDeck() const
 // *****************************************************************************
-//  Echo essential parsed input deck configuration to screen
+// Echo essential parsed input deck configuration to screen
 // *****************************************************************************
 {
   m_print.part( "Problem" );
@@ -194,18 +223,13 @@ TransporterHex::echoInputDeck() const
   const auto nstep = m_inputdeck.get< tag::nstep >();
   const auto t0 = m_inputdeck.get< tag::t0 >();
   const auto term = m_inputdeck.get< tag::term >();
-  const auto constdt = m_inputdeck.get< tag::dt >();
   const auto cfl = m_inputdeck.get< tag::cfl >();
 
   m_print.section( "Discretization parameters" );
   m_print.item( "Number of time steps", nstep );
   m_print.item( "Start time", t0 );
   m_print.item( "Terminate time", term );
-
-  if (constdt > std::numeric_limits< tk::real >::epsilon())
-    m_print.item( "Constant time step size", constdt );
-  else if (cfl > std::numeric_limits< tk::real >::epsilon())
-    m_print.item( "CFL coefficient", cfl );
+  m_print.item( "CFL coefficient", cfl );
 
   const auto& meshes = m_inputdeck.get< tag::mesh >();
   const auto& depvars = m_inputdeck.get< tag::depvar >();
@@ -220,7 +244,7 @@ TransporterHex::echoInputDeck() const
 int
 TransporterHex::bcType( const std::string& bc )
 // *****************************************************************************
-//  Translate a deck BC-type keyword to an AMReX BCType
+// Translate a deck BC-type keyword to an AMReX BCType
 //! \param[in] bc BC-type keyword as configured in the input deck
 //! \return Matching amrex::BCType::mathematicalBndryTypes enum value
 // *****************************************************************************
@@ -235,7 +259,7 @@ TransporterHex::bcType( const std::string& bc )
 void
 TransporterHex::createPartitioner( bool doprint )
 // *****************************************************************************
-//  Create domain decomposition and boundary conditions
+// Create domain decomposition and boundary conditions
 //! \details This is inciterhex's AMReX-native counterpart of Transporter's
 //!   createPartitioner(): instead of partitioning an unstructured mesh via
 //!   Zoltan2, AMReX decomposes a structured/Cartesian box domain into boxes
@@ -299,7 +323,7 @@ TransporterHex::createPartitioner( bool doprint )
 void
 TransporterHex::echoDomain() const
 // *****************************************************************************
-//  Echo domain decomposition and boundary conditions to screen
+// Echo domain decomposition and boundary conditions to screen
 // *****************************************************************************
 {
   const auto& mesh = m_inputdeck.get< tag::mesh >()[0];
@@ -332,22 +356,21 @@ TransporterHex::echoDomain() const
 bool
 TransporterHex::workToDo() const
 // *****************************************************************************
-//  Query whether there is any time stepping work to do
+// Query whether there is any time stepping work to do
 //! \return True if there is time-stepping work to do
 // *****************************************************************************
 {
   const auto nstep = m_inputdeck.get< tag::nstep >();
   const auto t0 = m_inputdeck.get< tag::t0 >();
   const auto term = m_inputdeck.get< tag::term >();
-  const auto constdt = m_inputdeck.get< tag::dt >();
 
-  return nstep != 0 && term > t0 && constdt < term-t0;
+  return nstep != 0 && term > t0;
 }
 
 void
 TransporterHex::diagHeader( bool doprint ) const
 // *****************************************************************************
-//  Write diagnostics file header
+// Write diagnostics file header
 //! \param[in] doprint True if this rank should write the file
 // *****************************************************************************
 {
@@ -367,7 +390,7 @@ void
 TransporterHex::diagnostics( uint64_t it, tk::real t, tk::real dt,
                               bool doprint )
 // *****************************************************************************
-//  Compute and write one row of diagnostics
+// Compute and write one row of diagnostics
 //! \param[in] it Iteration count
 //! \param[in] t Physical time
 //! \param[in] dt Time step size
@@ -400,11 +423,14 @@ TransporterHex::diagnostics( uint64_t it, tk::real t, tk::real dt,
 }
 
 void
-TransporterHex::finish() const
+TransporterHex::finish( tk::real dt )
 // *****************************************************************************
-//  Finish time stepping: print total runtime, close out the run
+// Finish time stepping: write final diagnostics, print total runtime
+//! \param[in] dt Time step size at final time step
 // *****************************************************************************
 {
+  diagnostics( m_it, m_t, dt, amrex::ParallelDescriptor::IOProcessor() );
+
   if (!amrex::ParallelDescriptor::IOProcessor()) return;
 
   std::vector< std::pair< std::string, tk::Timer::Watch > > timestamp;

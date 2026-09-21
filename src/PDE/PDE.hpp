@@ -17,6 +17,9 @@
 #include <memory>
 
 #include "NoWarning/AMReX_MultiFab.hpp"
+#include "NoWarning/AMReX_iMultiFab.hpp"
+#include "NoWarning/AMReX_Geometry.hpp"
+#include "Types.hpp"
 #include "InciterHex/Options/PDE.hpp"
 #include "InciterHex/Options/Problem.hpp"
 #include "InciterHex/InputDeck/InputDeck.hpp"
@@ -56,6 +59,20 @@ class PDE {
     //! Number of scalar components in this PDE system
     std::size_t ncomp() const { return self->ncomp(); }
 
+    //! Number of primitive quantities required for this PDE system
+    std::size_t nprim() const { return self->nprim(); }
+
+    //! Compute the right hand side
+    void rhs( tk::real t, const amrex::MultiFab& u, const amrex::MultiFab& p,
+              amrex::MultiFab& rhs ) const
+    { self->rhs( t, u, p, rhs ); }
+
+    //! Compute allowable time step size
+    tk::real dt( const amrex::Geometry& geom, const amrex::MultiFab& u,
+                 const amrex::MultiFab& p,
+                 const amrex::iMultiFab& srcFlag ) const
+    { return self->dt( geom, u, p, srcFlag ); }
+
   private:
     //! Concept is a pure virtual base class specifying the concrete PDE
     //! interface, used polymorphically
@@ -64,6 +81,14 @@ class PDE {
       virtual ~Concept() = default;
       virtual void initialize( amrex::MultiFab& u ) const = 0;
       virtual std::size_t ncomp() const = 0;
+      virtual std::size_t nprim() const = 0;
+      virtual void rhs( tk::real t, const amrex::MultiFab& u,
+                         const amrex::MultiFab& p,
+                         amrex::MultiFab& rhs ) const = 0;
+      virtual tk::real dt( const amrex::Geometry& geom,
+                            const amrex::MultiFab& u,
+                            const amrex::MultiFab& p,
+                            const amrex::iMultiFab& srcFlag ) const = 0;
     };
 
     //! Model models the Concept above by deriving from it and overriding
@@ -74,6 +99,14 @@ class PDE {
       void initialize( amrex::MultiFab& u ) const override
       { data.initialize( u ); }
       std::size_t ncomp() const override { return data.ncomp(); }
+      std::size_t nprim() const override { return data.nprim(); }
+      void rhs( tk::real t, const amrex::MultiFab& u, const amrex::MultiFab& p,
+                amrex::MultiFab& rhs ) const override
+      { data.rhs( t, u, p, rhs ); }
+      tk::real dt( const amrex::Geometry& geom, const amrex::MultiFab& u,
+                   const amrex::MultiFab& p,
+                   const amrex::iMultiFab& srcFlag ) const override
+      { return data.dt( geom, u, p, srcFlag ); }
       T data;
     };
 

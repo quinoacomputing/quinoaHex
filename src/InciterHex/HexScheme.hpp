@@ -23,6 +23,8 @@
 #include "NoWarning/AMReX_MultiFab.hpp"
 #include "NoWarning/AMReX_BoxArray.hpp"
 #include "NoWarning/AMReX_DistributionMapping.hpp"
+#include "NoWarning/AMReX_Geometry.hpp"
+#include "Types.hpp"
 #include "InciterHex/Options/Scheme.hpp"
 #include "InciterHex/Options/PDE.hpp"
 #include "InciterHex/Options/Problem.hpp"
@@ -59,8 +61,9 @@ class HexScheme {
     HexScheme& operator=( HexScheme&& ) noexcept = default;
 
     //! Allocate and set up the scheme's solution state
-    void setup( const amrex::BoxArray& ba, const amrex::DistributionMapping& dm )
-    { self->setup( ba, dm ); }
+    void setup( const amrex::BoxArray& ba, const amrex::DistributionMapping& dm,
+                const amrex::Geometry& geom )
+    { self->setup( ba, dm, geom ); }
 
     //! Const access to the solution state
     const amrex::MultiFab& solutionVec() const { return self->solutionVec(); }
@@ -72,6 +75,12 @@ class HexScheme {
     //! Non-const access to the primitive variable vector
     amrex::MultiFab& primitiveVec() { return self->primitiveVec(); }
 
+    //! Compute allowable time step size
+    tk::real dt() const { return self->dt(); }
+
+    //! Advance the solution by one time step
+    void step( tk::real t, tk::real dt ) { self->step( t, dt ); }
+
   private:
     //! Concept is a pure virtual base class specifying the concrete scheme
     //! interface, used polymorphically
@@ -80,11 +89,14 @@ class HexScheme {
       Concept( const Concept& ) = default;
       virtual ~Concept() = default;
       virtual void setup( const amrex::BoxArray& ba,
-                           const amrex::DistributionMapping& dm ) = 0;
+                           const amrex::DistributionMapping& dm,
+                           const amrex::Geometry& geom ) = 0;
       virtual const amrex::MultiFab& solutionVec() const = 0;
       virtual amrex::MultiFab& solutionVec() = 0;
       virtual const amrex::MultiFab& primitiveVec() const = 0;
       virtual amrex::MultiFab& primitiveVec() = 0;
+      virtual tk::real dt() const = 0;
+      virtual void step( tk::real t, tk::real dt ) = 0;
     };
 
     //! Model models the Concept above by deriving from it and overriding
@@ -93,14 +105,17 @@ class HexScheme {
     struct Model : Concept {
       explicit Model( T x ) : data( std::move(x) ) {}
       void setup( const amrex::BoxArray& ba,
-                  const amrex::DistributionMapping& dm ) override
-      { data.setup( ba, dm ); }
+                  const amrex::DistributionMapping& dm,
+                  const amrex::Geometry& geom ) override
+      { data.setup( ba, dm, geom ); }
       const amrex::MultiFab& solutionVec() const override
       { return data.solutionVec(); }
       amrex::MultiFab& solutionVec() override { return data.solutionVec(); }
       const amrex::MultiFab& primitiveVec() const override
       { return data.primitiveVec(); }
       amrex::MultiFab& primitiveVec() override { return data.primitiveVec(); }
+      tk::real dt() const override { return data.dt(); }
+      void step( tk::real t, tk::real dt ) override { data.step( t, dt ); }
       T data;
     };
 

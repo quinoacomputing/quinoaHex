@@ -69,15 +69,6 @@ int main( int argc, char* argv[] )
 
   inciterhex::TransporterHex transporter( print, inputdeck, argc, argv );
 
-  // If there's no time-stepping work to do, finish right away, mirroring
-  // Transporter's constructor, which calls finish() instead of proceeding
-  // with a Charm++ event loop to gracefully finish through.
-  if ( !transporter.workToDo() ) {
-    amrex::Finalize();
-    return 0;
-  }
-
-  transporter.finish();
   amrex::Finalize();
   return 0;
 }

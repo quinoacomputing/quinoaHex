@@ -14,9 +14,13 @@
 #ifndef PhysicsTerm_h
 #define PhysicsTerm_h
 
+#include <cstddef>
 #include <memory>
 
 #include "NoWarning/AMReX_MultiFab.hpp"
+#include "NoWarning/AMReX_iMultiFab.hpp"
+#include "Types.hpp"
+#include "InciterHex/InputDeck/InputDeck.hpp"
 
 namespace inciterhex {
 
@@ -41,6 +45,11 @@ class PhysicsTerm {
     //! Add this physics term's source contribution to src
     void physSrc( amrex::MultiFab& src ) const { self->physSrc( src ); }
 
+    //! Compute this physics term's allowable time step size restriction
+    tk::real dtRestriction( const inciter::ctr::InputDeck& inputdeck,
+                             const amrex::iMultiFab& srcFlag ) const
+    { return self->dtRestriction( inputdeck, srcFlag ); }
+
   private:
     //! Concept is a pure virtual base class specifying the concrete
     //! physics-term interface, used polymorphically
@@ -48,6 +57,9 @@ class PhysicsTerm {
       Concept() = default;
       virtual ~Concept() = default;
       virtual void physSrc( amrex::MultiFab& src ) const = 0;
+      virtual tk::real dtRestriction(
+        const inciter::ctr::InputDeck& inputdeck,
+        const amrex::iMultiFab& srcFlag ) const = 0;
     };
 
     //! Model models the Concept above by deriving from it and overriding
@@ -57,6 +69,10 @@ class PhysicsTerm {
       explicit Model( T x ) : data( std::move(x) ) {}
       void physSrc( amrex::MultiFab& src ) const override
       { data.physSrc( src ); }
+      tk::real dtRestriction( const inciter::ctr::InputDeck& inputdeck,
+                               const amrex::iMultiFab& srcFlag )
+        const override
+      { return data.dtRestriction( inputdeck, srcFlag ); }
       T data;
     };
 

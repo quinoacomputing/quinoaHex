@@ -44,14 +44,17 @@ class TransporterHex {
     //! Query whether there is any time stepping work to do
     bool workToDo() const;
 
+    //! Advance the solution in time until termination
+    void timeStep( bool doprint );
+
     //! Write diagnostics file header
     void diagHeader( bool doprint ) const;
 
     //! Compute and write one row of diagnostics
     void diagnostics( uint64_t it, tk::real t, tk::real dt, bool doprint );
 
-    //! Finish time stepping: print total runtime, close out the run
-    void finish() const;
+    //! Finish time stepping: write final diagnostics, print total runtime
+    void finish( tk::real dt );
 
   private:
     //! Pretty printer
@@ -75,6 +78,10 @@ class TransporterHex {
     //! \brief Initial (baseline) L2 residual norm, seeded by the first call
     //!   to diagnostics(), used to normalize later residuals
     tk::real m_initL2res;
+    //! Current physical time
+    tk::real m_t;
+    //! Current iteration count
+    uint64_t m_it;
 
     //! Return current working directory
     static std::string workdir();

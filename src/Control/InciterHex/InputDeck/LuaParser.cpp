@@ -125,8 +125,6 @@ LuaParser::storeInputDeck(
   storeIfSpecd< tk::real >(
     lua_ideck, "t0", gideck.get< tag::t0 >(), 0.0);
   storeIfSpecd< tk::real >(
-    lua_ideck, "dt", gideck.get< tag::dt >(), 0.0);
-  storeIfSpecd< tk::real >(
     lua_ideck, "cfl", gideck.get< tag::cfl >(), 0.0);
   storeIfSpecd< bool >(
     lua_ideck, "cfl_ramping", gideck.get< tag::cfl_ramping >(), true);
@@ -162,10 +160,9 @@ LuaParser::storeInputDeck(
       "imex_runge_kutta and implicit_timestepping. Enable only one time "
       "integration scheme for the stiff plasticity terms.");
 
-  if (gideck.get< tag::dt >() < 1e-12 && gideck.get< tag::cfl >() < 1e-12)
-    Throw("No time step calculation policy has been selected in the "
-      "preceeding block. Use keyword 'dt' to set a constant or 'cfl' to set an "
-      "adaptive time step size calculation policy.");
+  if (gideck.get< tag::cfl >() < 1e-12)
+    Throw("No CFL has been specified in the preceeding block. Use "
+      "keyword 'cfl' to specify CFL.");
 
   // discretization scheme options
   // ---------------------------------------------------------------------------
@@ -240,9 +237,6 @@ LuaParser::storeInputDeck(
     storeIfSpecd< tk::real >(
       lua_ideck["multimat"], "intsharp_param",
       gideck.get< tag::multimat, tag::intsharp_param >(), 1.8);
-    storeIfSpecd< int >(
-      lua_ideck["multimat"], "dt_sos_massavg",
-      gideck.get< tag::multimat, tag::dt_sos_massavg >(), 0);
     storeOptIfSpecd< inciter::ctr::ProblemType, inciter::ctr::Problem >(
       lua_ideck["multimat"], "problem",
       gideck.get< tag::multimat, tag::problem >(),

@@ -15,17 +15,22 @@
 #ifndef MultiMatHex_h
 #define MultiMatHex_h
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "NoWarning/AMReX_MultiFab.hpp"
+#include "NoWarning/AMReX_iMultiFab.hpp"
+#include "NoWarning/AMReX_Geometry.hpp"
 #include "PhysicsTerm.hpp"
 #include "Types.hpp"
 #include "InciterHex/InputDeck/InputDeck.hpp"
 #include "EOS/EOS.hpp"
+#include "MultiMatIndexing.hpp"
 
 namespace inciterhex {
 
@@ -97,30 +102,69 @@ class MultiMatHex {
 
     //! \brief Compute the right hand side (skeleton, empty)
     //! \param[in] t Physical time
-    //! \param[in] pref Whether p-adaptive DG is used
-    //! \param[in] inpoel Element-node connectivity
-    //! \param[in] ndofel Number of degrees of freedom for each element
-    //! \param[in] dt Delta time
-    //! \param[in,out] srcFlag Whether the source term was added
+    //! \param[in] u Solution state
+    //! \param[in] p Primitive variable vector
+    //! \param[in,out] rhs Right hand side to fill
     void rhs( [[maybe_unused]] tk::real t,
-              [[maybe_unused]] const bool pref,
-              [[maybe_unused]] const std::vector< std::size_t >& inpoel,
-              [[maybe_unused]] const std::array< std::vector< tk::real >, 3 >&
-                coord,
-              [[maybe_unused]] const std::vector< std::size_t >& ndofel,
-              [[maybe_unused]] const tk::real dt,
-              [[maybe_unused]] std::vector< int >& srcFlag ) const {}
+              [[maybe_unused]] const amrex::MultiFab& u,
+              [[maybe_unused]] const amrex::MultiFab& p,
+              [[maybe_unused]] amrex::MultiFab& rhs ) const {}
 
-    //! \brief Compute allowable time step size (skeleton, empty)
-    //! \param[in] nielem Number of internal elements
-    //! \param[in] srcFlag Whether the source term was added
-    //! \param[in,out] local_dte Time step size for each element (for local
-    //!   time stepping)
+    //! \brief Compute allowable time step size
+    //! \param[in] geom Domain geometry, used to compute cell size
+    //! \param[in] u Solution state
+    //! \param[in] p Primitive variable vector
+    //! \param[in] srcFlag Whether a source term is applied in each cell
     //! \return Allowable time step size
-    tk::real dt( [[maybe_unused]] const std::size_t nielem,
-                 [[maybe_unused]] const std::vector< int >& srcFlag,
-                 [[maybe_unused]] std::vector< tk::real >& local_dte ) const
-    { return 0.0; }
+    //! \details Computed dt using a cell-centered characteristic-speed formula,
+    //!   The characteristic length is the Cartesian cell size.
+    tk::real dt( const amrex::Geometry& geom,
+                 const amrex::MultiFab& u,
+                 const amrex::MultiFab& p,
+                 const amrex::iMultiFab& srcFlag ) const
+    {
+      const auto* dx = geom.CellSize();
+      const auto dxmin = std::min( dx[0], std::min( dx[1], dx[2] ) );
+
+      tk::real mindt = std::numeric_limits< tk::real >::max();
+
+      for (amrex::MFIter mfi(u); mfi.isValid(); ++mfi) {
+        const auto& uarr = u.array(mfi);
+        const auto& parr = p.array(mfi);
+        const auto& box = mfi.validbox();
+
+        amrex::LoopOnCpu( box, [&] (int i, int j, int k) {
+          tk::real vmag(0.0);
+          for (std::size_t idir=0; idir<3; ++idir) {
+            auto v = parr(i,j,k,static_cast<int>(velocityIdx(m_nmat,idir)));
+            vmag += v*v;
+          }
+          vmag = std::sqrt(vmag);
+
+          tk::real a(0.0), rhomix(0.0);
+          for (std::size_t m=0; m<m_nmat; ++m) {
+            auto alm = uarr(i,j,k,static_cast<int>(volfracIdx(m_nmat,m)));
+            auto arhom = uarr(i,j,k,static_cast<int>(densityIdx(m_nmat,m)));
+            auto apm = parr(i,j,k,static_cast<int>(pressureIdx(m_nmat,m)));
+            auto am = m_mat_blk[m].template compute< inciter::EOS::soundspeed >(
+              arhom, apm, alm, m );
+            a += arhom * am;
+            rhomix += arhom;
+          }
+          a /= rhomix;
+
+          auto v_char = vmag + a;
+          auto local_dt = dxmin / v_char;
+          mindt = std::min( mindt, local_dt );
+        } );
+      }
+
+      tk::real dt_p = std::numeric_limits< tk::real >::max();
+      for (const auto& phys : m_physics)
+        dt_p = std::min( dt_p, phys.dtRestriction( m_inputdeck, srcFlag ) );
+
+      return std::min( mindt, dt_p );
+    }
 
     //! Names of integral quantities to be output to diagnostics file
     //! (skeleton, empty)
