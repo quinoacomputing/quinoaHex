@@ -24,6 +24,7 @@
 #include "EOS/EOS.hpp"
 #include "InciterHex/InputDeck/InputDeck.hpp"
 #include "MultiMatIndexing.hpp"
+#include "NoWarning/AMReX_Array.hpp"
 
 namespace inciterhex {
 
@@ -32,20 +33,20 @@ struct UserDefined {
 
   //! Compute the uniform background initial condition
   //! \param[in] inputdeck Parsed input deck
-  //! \param[in] ncomp Number of scalar components in this PDE system
+  // //! \param[in] ncomp Number of scalar components in this PDE system
   //! \param[in] mat_blk Material EOS block
   //! \return Values of all components
-  static std::vector< tk::real >
-  initialize( const inciter::ctr::InputDeck& inputdeck, std::size_t ncomp,
+  static amrex::GpuArray< tk::real, MaxNumComp >
+  initialize( const inciter::ctr::InputDeck& inputdeck, std::size_t /*ncomp*/,
               const std::vector< inciter::EOS >& mat_blk )
   {
-    std::vector< tk::real > s( ncomp, 0.0 );
+    amrex::GpuArray< tk::real, MaxNumComp > s;
 
-    auto nmat = inputdeck.get< tag::multimat, tag::nmat >();
+    int nmat = static_cast<int>(inputdeck.get< tag::multimat, tag::nmat >());
     auto alphamin = inputdeck.get< tag::multimat, tag::min_volumefrac >();
 
     const auto& ic = inputdeck.get< tag::ic >();
-    auto bgmatid = ic.get< tag::materialid >();
+    int bgmatid = static_cast<int>(ic.get< tag::materialid >());
     const auto& bgvel = ic.get< tag::velocity >();
     auto bgpre = ic.get< tag::pressure >();
     auto bgtemp = ic.get< tag::temperature >();
@@ -53,7 +54,7 @@ struct UserDefined {
     if (bgtemp < 1e-12) Throw( "No background temperature IC" );
     if (bgpre < 1e-12) Throw( "No background pressure IC" );
 
-    for (std::size_t k=0; k<nmat; ++k) {
+    for (int k=0; k<nmat; ++k) {
       s[ volfracIdx(nmat,k) ] =
         (k == bgmatid-1) ?
           1.0 - static_cast<tk::real>(nmat-1)*alphamin : alphamin;
@@ -61,12 +62,13 @@ struct UserDefined {
 
     tk::real u = bgvel[0], v = bgvel[1], w = bgvel[2];
     tk::real rb = 0.0;
-    for (std::size_t k=0; k<nmat; ++k) {
-      auto rhok = mat_blk[k].compute< inciter::EOS::density >(bgpre, bgtemp);
+    for (int k=0; k<nmat; ++k) {
+      std::size_t kui = static_cast< std::size_t >(k);
+      auto rhok = mat_blk[kui].compute< inciter::EOS::density >(bgpre, bgtemp);
       auto arho = s[ volfracIdx(nmat,k) ] * rhok;
       s[ densityIdx(nmat,k) ] = arho;
       s[ energyIdx(nmat,k) ] =
-        mat_blk[k].compute< inciter::EOS::totalenergy >( arho, u, v, w,
+        mat_blk[kui].compute< inciter::EOS::totalenergy >( arho, u, v, w,
           s[volfracIdx(nmat,k)]*bgpre, s[volfracIdx(nmat,k)],
           std::array< std::array< tk::real, 3 >, 3 >{{}} );
       rb += arho;

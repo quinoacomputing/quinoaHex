@@ -68,7 +68,7 @@ TransporterHex::TransporterHex(
     if (doprint) m_print << "\nNo time stepping requested. Exiting.\n\n";
   } else {
     createPartitioner( doprint );
-    m_scheme->setup( m_decompBoxArray, m_decompMap, m_domainGeom );
+    m_scheme->setup( m_decompBoxArray, m_decompMap, m_domainGeom, m_bcrec );
     diagHeader( doprint );
     timeStep( doprint );
   }
@@ -279,11 +279,11 @@ TransporterHex::createPartitioner( bool doprint )
   const auto& bc = m_inputdeck.get< tag::bc >()[0];
 
   std::array< std::string, 6 > face{{ bc.get< tag::bc_xlo >(),
-                                       bc.get< tag::bc_xhi >(),
-                                       bc.get< tag::bc_ylo >(),
-                                       bc.get< tag::bc_yhi >(),
-                                       bc.get< tag::bc_zlo >(),
-                                       bc.get< tag::bc_zhi >() }};
+                                      bc.get< tag::bc_xhi >(),
+                                      bc.get< tag::bc_ylo >(),
+                                      bc.get< tag::bc_yhi >(),
+                                      bc.get< tag::bc_zlo >(),
+                                      bc.get< tag::bc_zhi >() }};
 
   amrex::RealBox rb( { ext[0], ext[2], ext[4] }, { ext[1], ext[3], ext[5] } );
 

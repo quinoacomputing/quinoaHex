@@ -16,6 +16,7 @@
 #include "NoWarning/AMReX_BoxArray.hpp"
 #include "NoWarning/AMReX_DistributionMapping.hpp"
 #include "NoWarning/AMReX_Geometry.hpp"
+#include "NoWarning/AMReX_BCRec.hpp"
 #include "InciterHex/Options/PDE.hpp"
 #include "InciterHex/Options/Problem.hpp"
 #include "InciterHex/InputDeck/InputDeck.hpp"
@@ -39,7 +40,8 @@ class DGIMEX {
 
     //! Allocate and set up the scheme's solution state
     void setup( const amrex::BoxArray& ba, const amrex::DistributionMapping& dm,
-                const amrex::Geometry& geom );
+                const amrex::Geometry& geom,
+                const amrex::Vector< amrex::BCRec >& bcrec );
 
     //! Const-ref access to the solution vector
     const amrex::MultiFab& solutionVec() const { return m_u; }
@@ -82,6 +84,8 @@ class DGIMEX {
     tk::real m_voln;
     //! Domain geometry, used by dt() to compute cell size
     amrex::Geometry m_geom;
+    //! Per-direction low/high boundary condition types, used by rhs()
+    amrex::Vector< amrex::BCRec > m_bcrec;
     //! Per-cell source-term-applied flag
     amrex::iMultiFab m_srcFlag;
 };

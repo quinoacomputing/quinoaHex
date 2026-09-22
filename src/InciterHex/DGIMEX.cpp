@@ -15,13 +15,16 @@ const std::array< std::array< tk::real, 3 >, 2 >
 DGIMEX::rkcoef{{ {{ 0.0, 3.0/4.0, 1.0/3.0 }}, {{ 1.0, 1.0/4.0, 2.0/3.0 }} }};
 
 void
-DGIMEX::setup( const amrex::BoxArray& ba, const amrex::DistributionMapping& dm,
-               const amrex::Geometry& geom )
+DGIMEX::setup( const amrex::BoxArray& ba,
+               const amrex::DistributionMapping& dm,
+               const amrex::Geometry& geom,
+               const amrex::Vector< amrex::BCRec >& bcrec )
 // *****************************************************************************
 // Allocate and set up the scheme's solution state
 //! \param[in] ba Domain decomposition into boxes
 //! \param[in] dm Box-to-rank distribution
 //! \param[in] geom Domain geometry, used to compute cell volume
+//! \param[in] bcrec Per-direction low/high boundary condition types
 // *****************************************************************************
 {
   const auto ncomp = static_cast<int>(m_pde.ncomp());
@@ -36,11 +39,14 @@ DGIMEX::setup( const amrex::BoxArray& ba, const amrex::DistributionMapping& dm,
 
   // Initialization
   m_pde.initialize( m_u );
-  m_p.setVal( 0.0 ); // TODO: call updatePrimitives to set correct values
+  m_u.FillBoundary( geom.periodicity() );
+  m_pde.updatePrimitives( m_u, m_p );
+  m_p.FillBoundary( geom.periodicity() );
 
   const auto* dx = geom.CellSize();
   m_voln = dx[0] * dx[1] * dx[2];
   m_geom = geom;
+  m_bcrec = bcrec;
 
   m_srcFlag.setVal( 0 );
 }
@@ -68,16 +74,15 @@ DGIMEX::step( tk::real t, tk::real dt )
     if (s == 1) stagetime = t + dt;
     else if (s == 2) stagetime = t + 0.5*dt;
 
-    m_pde.rhs( stagetime, m_u, m_p, m_rhs );
+    m_pde.rhs( stagetime, m_u, m_p, m_geom, m_bcrec, m_rhs );
 
     // m_u = rkcoef[0][s]*m_un + rkcoef[1][s]*(m_u + dt*m_rhs)
     amrex::MultiFab::Saxpy( m_u, dt, m_rhs, 0, 0, ncomp, /* nghost = */ 0 );
     amrex::MultiFab::LinComb( m_u, rkcoef[0][s], m_un, 0, rkcoef[1][s], m_u, 0,
                                0, ncomp, /* nghost = */ 0 );
 
-    //TODO:
-    // 1. updatePrimitives
-    // 2. communicate halo-cells
-
+    m_u.FillBoundary( m_geom.periodicity() );
+    m_pde.updatePrimitives( m_u, m_p );
+    m_p.FillBoundary( m_geom.periodicity() );
   }
 }

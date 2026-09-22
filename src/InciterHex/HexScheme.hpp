@@ -24,6 +24,7 @@
 #include "NoWarning/AMReX_BoxArray.hpp"
 #include "NoWarning/AMReX_DistributionMapping.hpp"
 #include "NoWarning/AMReX_Geometry.hpp"
+#include "NoWarning/AMReX_BCRec.hpp"
 #include "Types.hpp"
 #include "InciterHex/Options/Scheme.hpp"
 #include "InciterHex/Options/PDE.hpp"
@@ -62,8 +63,9 @@ class HexScheme {
 
     //! Allocate and set up the scheme's solution state
     void setup( const amrex::BoxArray& ba, const amrex::DistributionMapping& dm,
-                const amrex::Geometry& geom )
-    { self->setup( ba, dm, geom ); }
+                const amrex::Geometry& geom,
+                const amrex::Vector< amrex::BCRec >& bcrec )
+    { self->setup( ba, dm, geom, bcrec ); }
 
     //! Const access to the solution state
     const amrex::MultiFab& solutionVec() const { return self->solutionVec(); }
@@ -90,7 +92,8 @@ class HexScheme {
       virtual ~Concept() = default;
       virtual void setup( const amrex::BoxArray& ba,
                            const amrex::DistributionMapping& dm,
-                           const amrex::Geometry& geom ) = 0;
+                           const amrex::Geometry& geom,
+                           const amrex::Vector< amrex::BCRec >& bcrec ) = 0;
       virtual const amrex::MultiFab& solutionVec() const = 0;
       virtual amrex::MultiFab& solutionVec() = 0;
       virtual const amrex::MultiFab& primitiveVec() const = 0;
@@ -106,8 +109,9 @@ class HexScheme {
       explicit Model( T x ) : data( std::move(x) ) {}
       void setup( const amrex::BoxArray& ba,
                   const amrex::DistributionMapping& dm,
-                  const amrex::Geometry& geom ) override
-      { data.setup( ba, dm, geom ); }
+                  const amrex::Geometry& geom,
+                  const amrex::Vector< amrex::BCRec >& bcrec ) override
+      { data.setup( ba, dm, geom, bcrec ); }
       const amrex::MultiFab& solutionVec() const override
       { return data.solutionVec(); }
       amrex::MultiFab& solutionVec() override { return data.solutionVec(); }

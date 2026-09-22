@@ -19,6 +19,7 @@
 #include "NoWarning/AMReX_MultiFab.hpp"
 #include "NoWarning/AMReX_iMultiFab.hpp"
 #include "NoWarning/AMReX_Geometry.hpp"
+#include "NoWarning/AMReX_BCRec.hpp"
 #include "Types.hpp"
 #include "InciterHex/Options/PDE.hpp"
 #include "InciterHex/Options/Problem.hpp"
@@ -64,8 +65,14 @@ class PDE {
 
     //! Compute the right hand side
     void rhs( tk::real t, const amrex::MultiFab& u, const amrex::MultiFab& p,
+              const amrex::Geometry& geom,
+              const amrex::Vector< amrex::BCRec >& bcrec,
               amrex::MultiFab& rhs ) const
-    { self->rhs( t, u, p, rhs ); }
+    { self->rhs( t, u, p, geom, bcrec, rhs ); }
+
+    //! Update primitive quantities from the solution state
+    void updatePrimitives( const amrex::MultiFab& u, amrex::MultiFab& p ) const
+    { self->updatePrimitives( u, p ); }
 
     //! Compute allowable time step size
     tk::real dt( const amrex::Geometry& geom, const amrex::MultiFab& u,
@@ -84,7 +91,11 @@ class PDE {
       virtual std::size_t nprim() const = 0;
       virtual void rhs( tk::real t, const amrex::MultiFab& u,
                          const amrex::MultiFab& p,
+                         const amrex::Geometry& geom,
+                         const amrex::Vector< amrex::BCRec >& bcrec,
                          amrex::MultiFab& rhs ) const = 0;
+      virtual void updatePrimitives( const amrex::MultiFab& u,
+                                      amrex::MultiFab& p ) const = 0;
       virtual tk::real dt( const amrex::Geometry& geom,
                             const amrex::MultiFab& u,
                             const amrex::MultiFab& p,
@@ -101,8 +112,13 @@ class PDE {
       std::size_t ncomp() const override { return data.ncomp(); }
       std::size_t nprim() const override { return data.nprim(); }
       void rhs( tk::real t, const amrex::MultiFab& u, const amrex::MultiFab& p,
+                const amrex::Geometry& geom,
+                const amrex::Vector< amrex::BCRec >& bcrec,
                 amrex::MultiFab& rhs ) const override
-      { data.rhs( t, u, p, rhs ); }
+      { data.rhs( t, u, p, geom, bcrec, rhs ); }
+      void updatePrimitives( const amrex::MultiFab& u,
+                              amrex::MultiFab& p ) const override
+      { data.updatePrimitives( u, p ); }
       tk::real dt( const amrex::Geometry& geom, const amrex::MultiFab& u,
                    const amrex::MultiFab& p,
                    const amrex::iMultiFab& srcFlag ) const override
