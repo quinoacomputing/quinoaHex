@@ -245,8 +245,7 @@ using fieldOutputList = tk::TaggedTuple< brigand::list<
   tag::time_range,    std::vector< tk::real >,
   tag::refined,       bool,
   tag::sideset,       std::vector< uint64_t >,
-  tag::elemvar,       std::vector< std::string >,  // only for error checking
-  tag::nodevar,       std::vector< std::string >   // only for error checking
+  tag::elemvar,       std::vector< std::string >
 > >;
 
 // Diagnostics block
@@ -1102,11 +1101,6 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
         R"(This keyword is used to specify elem-centered variables for output to
         file. It is used in field_output blocks.)", "vector of string"});
 
-      keywords.insert({"nodevar",
-        "Specify list of node-centered variables for output",
-        R"(This keyword is used to specify node-centered variables for output to
-        file. It is used in field_output blocks.)", "vector of string"});
-
       keywords.insert({"sideset",
         "Specify list of side sets",
         R"(This keyword is used to specify side sets. Usage is context specific,
@@ -1168,7 +1162,7 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
 
       keywords.insert({"density", "Request/specify density",
         R"(This keyword is used to request/specify the density. Usage is
-        context specific. When specifed as 'elemvar' or 'nodevar' inside
+        context specific. When specifed as 'elemvar' inside
         field_output, requests density as an output quantity. Otherwise,
         specifies density at IC/BC.)", "real"});
 
@@ -1214,7 +1208,7 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
 
       keywords.insert({"pressure", "Request/specify pressure",
         R"(This keyword is used to request/specify the pressure. Usage is
-        context specific. When specifed as 'elemvar' or 'nodevar' inside
+        context specific. When specifed as 'elemvar' inside
         field_output, requests pressure as an output quantity. Otherwise,
         specifies pressure at IC/BC.)", "real"});
 

@@ -10,6 +10,7 @@
 // *****************************************************************************
 
 #include <ostream>
+#include <algorithm>
 #include <set>
 #include <type_traits>
 #include <limits>
@@ -583,6 +584,11 @@ LuaParser::storeInputDeck(
       fo_deck.get< tag::time_interval >(),
       std::numeric_limits< tk::real >::max());
 
+    if (fo_deck.get< tag::interval >() == 0)
+      Throw( "field_output.interval must be greater than zero" );
+    if (fo_deck.get< tag::time_interval >() <= 0.0)
+      Throw( "field_output.time_interval must be greater than zero" );
+
     // interval time range
     storeVecIfSpecd< tk::real >(
       lua_ideck["field_output"], "time_range",
@@ -596,6 +602,17 @@ LuaParser::storeInputDeck(
     // sidesets for field output
     storeVecIfSpecd< uint64_t >(
       lua_ideck["field_output"], "sideset", fo_deck.get< tag::sideset >(), {});
+
+    storeVecIfSpecd< std::string >(
+      lua_ideck["field_output"], "elemvar", fo_deck.get< tag::elemvar >(), {});
+
+    const std::vector< std::string > supported{
+      "bulk-density", "material-indicator", "bulk-pressure",
+      "x-velocity", "y-velocity", "z-velocity" };
+    for (const auto& name : fo_deck.get< tag::elemvar >())
+      if (std::find(supported.begin(), supported.end(), name) ==
+          supported.end())
+        Throw( "Unsupported field-output variable: '" + name + "'" );
   }
   else {
     // TODO: remove double-specification of defaults
@@ -607,6 +624,7 @@ LuaParser::storeInputDeck(
     fo_deck.get< tag::time_range >() = {};
     fo_deck.get< tag::refined >() = false;
     fo_deck.get< tag::sideset >() = {};
+    fo_deck.get< tag::elemvar >() = {};
   }
 
   // Diagnostics output block

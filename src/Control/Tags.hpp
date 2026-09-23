@@ -113,7 +113,6 @@ DEFTAG(time_interval);
 DEFTAG(time_range);
 DEFTAG(refined);
 DEFTAG(elemvar);
-DEFTAG(nodevar);
 DEFTAG(sideset);
 DEFTAG(diagnostics);
 DEFTAG(error);

@@ -56,6 +56,9 @@ class TransporterHex {
     //! Finish time stepping: write final diagnostics, print total runtime
     void finish( tk::real dt );
 
+    //! Write selected cell-centered fields in an AMReX plotfile
+    void fieldOutput( uint64_t it, tk::real t );
+
   private:
     //! Pretty printer
     const tk::Print& m_print;
@@ -82,6 +85,8 @@ class TransporterHex {
     tk::real m_t;
     //! Current iteration count
     uint64_t m_it;
+    //! Recent floor of physical time divided by field output interval
+    tk::real m_field_time_floor;
 
     //! Return current working directory
     static std::string workdir();

@@ -5,7 +5,8 @@ add_library(InciterHex
             DGIMEX.cpp
             HexScheme.cpp
             ${QUINOA_SOURCE_DIR}/Base/Timer.cpp
-            ${QUINOA_SOURCE_DIR}/IO/DiagWriter.cpp)
+            ${QUINOA_SOURCE_DIR}/IO/DiagWriter.cpp
+            ${QUINOA_SOURCE_DIR}/IO/FieldWriter.cpp)
 
 # AMReX headers require C++20 (concepts), overriding the project default
 set_target_properties(InciterHex PROPERTIES CXX_STANDARD 20)

@@ -11,7 +11,7 @@
 
 #include <ctime>
 #include <unistd.h>
-#include <algorithm>
+#include <cmath>
 #include <limits>
 
 #include "NoWarning/AMReX.hpp"
@@ -19,7 +19,7 @@
 #include "TransporterHex.hpp"
 
 #include "QuinoaConfig.hpp"
-#include "Exception.hpp"
+#include "FieldWriter.hpp"
 
 using inciterhex::TransporterHex;
 
@@ -37,7 +37,8 @@ TransporterHex::TransporterHex(
   m_scheme(),
   m_initL2res( 0.0 ),
   m_t( 0.0 ),
-  m_it( 0 )
+  m_it( 0 ),
+  m_field_time_floor( 0.0 )
 // *****************************************************************************
 // Constructor
 //! \param[in] print Pretty printer
@@ -86,10 +87,17 @@ TransporterHex::timeStep( bool doprint )
   const auto nstep = m_inputdeck.get< tag::nstep >();
   const auto cfl = m_inputdeck.get< tag::cfl >();
   const auto diagfreq = m_inputdeck.get< tag::diagnostics, tag::interval >();
+  const auto fofreq = m_inputdeck.get< tag::field_output, tag::interval >();
+  const auto fotime =
+    m_inputdeck.get< tag::field_output, tag::time_interval >();
+  const auto disabled = std::numeric_limits< uint32_t >::max();
+  const auto eps = std::numeric_limits< tk::real >::epsilon();
 
   m_it = 0;
   m_t = t0;
+  m_field_time_floor = fotime > eps ? std::floor(m_t / fotime) : 0.0;
   diagnostics( m_it, m_t, 0.0, doprint );  // seed baseline residual (unwritten)
+  fieldOutput( m_it, m_t );
   tk::real dt_prev(0.0);
 
   while (m_it < nstep && m_t < term) {
@@ -102,10 +110,40 @@ TransporterHex::timeStep( bool doprint )
     if (m_it % diagfreq == 0 || m_it == 1)
       diagnostics( m_it, m_t, dt, doprint );
 
+    const bool iter_output = fofreq != disabled && m_it % fofreq == 0;
+    bool time_output = false;
+    if (fotime > eps) {
+      const auto current_floor = std::floor(m_t / fotime);
+      time_output = current_floor - m_field_time_floor > eps;
+      if (time_output) m_field_time_floor = current_floor;
+    }
+    if (iter_output || time_output) fieldOutput( m_it, m_t );
+
     dt_prev = dt;
   }
 
   finish(dt_prev);
+}
+
+void
+TransporterHex::fieldOutput( uint64_t it, tk::real t )
+// *****************************************************************************
+// Write selected cell-centered fields in an AMReX plotfile
+//! \param[in] it Iteration count
+//! \param[in] t Physical time
+// *****************************************************************************
+{
+  const auto& requested =
+    m_inputdeck.get< tag::field_output, tag::elemvar >();
+  const std::vector< std::string > all{
+    "bulk-density", "material-indicator", "bulk-pressure",
+    "x-velocity", "y-velocity", "z-velocity" };
+  const auto& names = requested.empty() ? all : requested;
+  const auto nmat = static_cast<int>(
+    m_inputdeck.get< tag::multimat, tag::nmat >() );
+  tk::writeFieldOutput( m_decompBoxArray, m_decompMap,
+    m_scheme->solutionVec(), m_scheme->primitiveVec(), nmat, names,
+    m_domainGeom, it, t );
 }
 
 std::string
@@ -236,6 +274,27 @@ TransporterHex::echoInputDeck() const
   for (std::size_t i=0; i<meshes.size(); ++i) {
     m_print.item( "Dependent var name and assoc. mesh", std::string{depvars[i]}
       + " - " + meshes[i].get< tag::filename >() );
+  }
+
+  // Print I/O filenames
+  m_print.section( "Input/Output filenames and directories" );
+  m_print.item( "Field output file(s)", "plt#####" );
+  m_print.item( "Diagnostics file", "diag" );
+
+  // Print output intervals
+  const auto& field = m_inputdeck.get< tag::field_output >();
+  const auto& diag = m_inputdeck.get< tag::diagnostics >();
+  const auto max_time = std::numeric_limits< tk::real >::max();
+
+  m_print.section( "Output intervals (in units of iteration count)" );
+  m_print.item( "Screen", m_inputdeck.get< tag::ttyi >() );
+  m_print.item( "Field", field.get< tag::interval >() );
+  m_print.item( "Diagnostics", diag.get< tag::interval >() );
+
+  if (field.get< tag::time_interval >() < max_time)
+  {
+    m_print.section( "Output intervals (in units of physics time)" );
+    m_print.item( "Field", field.get< tag::time_interval >() );
   }
 
   m_print.endpart();
