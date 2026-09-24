@@ -34,6 +34,7 @@
 #include "InciterHex/InputDeck/InputDeck.hpp"
 #include "EOS/EOS.hpp"
 #include "MultiMatIndexing.hpp"
+#include "Problem/BoxInitialization.hpp"
 
 namespace inciterhex {
 
@@ -95,13 +96,58 @@ class MultiMatHex {
       return mat_blk;
     }
 
-    //! Set initial conditions in the solution state
-    void initialize( amrex::MultiFab& u ) const
+    //! Set initial conditions in the solution vector
+    //! \param[in,out] u Solution vector to initialize
+    //! \param[in] geom Domain geometry used to locate box initial conditions
+    void initialize( amrex::MultiFab& u, const amrex::Geometry& geom ) const
     {
       auto s = Problem::initialize( m_inputdeck, m_ncomp, m_mat_blk );
 
       for (int c=0; c<static_cast<int>(m_ncomp); ++c)
         u.setVal( s[c], c, 1 );
+
+      const auto& ic = m_inputdeck.get< tag::ic >();
+      const auto& boxes = ic.template get< tag::box >();
+      const auto* dx = geom.CellSize();
+      const auto nmat = static_cast<int>(m_nmat);
+      const auto alphamin =
+        m_inputdeck.get< tag::multimat, tag::min_volumefrac >();
+
+      // For each user-specified box
+      for (const auto& box : boxes) {
+        const auto xmin = box.template get< tag::xmin >();
+        const auto xmax = box.template get< tag::xmax >();
+        const auto ymin = box.template get< tag::ymin >();
+        const auto ymax = box.template get< tag::ymax >();
+        const auto zmin = box.template get< tag::zmin >();
+        const auto zmax = box.template get< tag::zmax >();
+        const auto V_ex = (xmax-xmin)*(ymax-ymin)*(zmax-zmin);
+
+        if (V_ex <= 0.0)
+          Throw( "IC box must have positive geometric volume" );
+
+        // get box-conditions
+        const auto state = initializeBox( m_mat_blk, nmat, alphamin,
+          m_inputdeck.get< tag::t0 >(), box, V_ex,
+          ic.template get< tag::pressure >(),
+          ic.template get< tag::temperature >() );
+
+        // apply box-conditions if inside user-specified box
+        for (amrex::MFIter mfi(u); mfi.isValid(); ++mfi) {
+          const auto bx = mfi.validbox();
+          auto uarr = u.array(mfi);
+          amrex::LoopOnCpu( bx, [&] (int i, int j, int k) {
+            const auto x = geom.ProbLo(0) + (i+0.5)*dx[0];
+            const auto y = geom.ProbLo(1) + (j+0.5)*dx[1];
+            const auto z = geom.ProbLo(2) + (k+0.5)*dx[2];
+            if (x < xmin || x > xmax ||
+                y < ymin || y > ymax ||
+                z < zmin || z > zmax) return;
+            for (int c=0; c<static_cast<int>(m_ncomp); ++c)
+              uarr(i,j,k,c) = state[c];
+          } );
+        }
+      }
     }
 
     //! Add a physics term's contribution to this PDE

@@ -54,8 +54,9 @@ class PDE {
     //! Move assignment
     PDE& operator=( PDE&& ) noexcept = default;
 
-    //! Set initial conditions in the solution state
-    void initialize( amrex::MultiFab& u ) const { self->initialize( u ); }
+    //! Set initial conditions in the solution vector
+    void initialize( amrex::MultiFab& u, const amrex::Geometry& geom ) const
+    { self->initialize( u, geom ); }
 
     //! Number of scalar components in this PDE system
     std::size_t ncomp() const { return self->ncomp(); }
@@ -86,7 +87,8 @@ class PDE {
     struct Concept {
       Concept() = default;
       virtual ~Concept() = default;
-      virtual void initialize( amrex::MultiFab& u ) const = 0;
+      virtual void initialize( amrex::MultiFab& u,
+                               const amrex::Geometry& geom ) const = 0;
       virtual std::size_t ncomp() const = 0;
       virtual std::size_t nprim() const = 0;
       virtual void rhs( tk::real t, const amrex::MultiFab& u,
@@ -107,8 +109,9 @@ class PDE {
     template< class T >
     struct Model : Concept {
       explicit Model( T x ) : data( std::move(x) ) {}
-      void initialize( amrex::MultiFab& u ) const override
-      { data.initialize( u ); }
+      void initialize( amrex::MultiFab& u,
+                       const amrex::Geometry& geom ) const override
+      { data.initialize( u, geom ); }
       std::size_t ncomp() const override { return data.ncomp(); }
       std::size_t nprim() const override { return data.nprim(); }
       void rhs( tk::real t, const amrex::MultiFab& u, const amrex::MultiFab& p,

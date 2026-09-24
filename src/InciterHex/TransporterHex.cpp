@@ -34,6 +34,7 @@ TransporterHex::TransporterHex(
   m_decompMap(),
   m_bcrec(),
   m_timer(),
+  m_compute_timer(),
   m_scheme(),
   m_initL2res( 0.0 ),
   m_t( 0.0 ),
@@ -96,6 +97,29 @@ TransporterHex::timeStep( bool doprint )
   m_it = 0;
   m_t = t0;
   m_field_time_floor = fotime > eps ? std::floor(m_t / fotime) : 0.0;
+
+  if (doprint) {
+    m_print.section( "Time integration", "Euler/Navier-Stokes solver" );
+    m_print << "     Legend: it - iteration count\n"
+            << "             t - physics time\n"
+            << "            dt - physics time step size\n"
+            << "           ETE - estimated wall-clock time elapsed (h:m:s)\n"
+            << "           ETA - estimated wall-clock time for accomplishment (h:m:s)\n"
+            << "           EGT - estimated grind wall-clock time (ms/timestep)\n"
+            << "           flg - status flags, legend:\n"
+            << "                 f - field (volume and surface)\n"
+            << "                 d - diagnostics\n"
+            << "                 t - physics time history\n"
+            << "                 h - h-refinement\n"
+            << "                 l - load balancing\n"
+            << "                 r - checkpoint\n"
+            << "                 a - ALE mesh velocity linear solver did not converge\n"
+            << "\n          it             t            dt        ETE        ETA        EGT  flg\n"
+            << " -------------------------------------------------------------------------\n";
+    m_print.diag( "Starting time stepping ..." );
+  }
+
+  m_compute_timer.zero();
   diagnostics( m_it, m_t, 0.0, doprint );  // seed baseline residual (unwritten)
   fieldOutput( m_it, m_t );
   tk::real dt_prev(0.0);
@@ -493,6 +517,7 @@ TransporterHex::finish( tk::real dt )
   if (!amrex::ParallelDescriptor::IOProcessor()) return;
 
   std::vector< std::pair< std::string, tk::Timer::Watch > > timestamp;
+  timestamp.emplace_back( "Compute time", m_compute_timer.hms() );
   timestamp.emplace_back( "Total runtime", m_timer.hms() );
 
   m_print.time( "Timers (h:m:s)", timestamp );

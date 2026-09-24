@@ -38,7 +38,7 @@ DGIMEX::setup( const amrex::BoxArray& ba,
   m_srcFlag = amrex::iMultiFab( ba, dm, /* ncomp = */ 1, /* nghost = */ 0 );
 
   // Initialization
-  m_pde.initialize( m_u );
+  m_pde.initialize( m_u, geom );
   m_u.FillBoundary( geom.periodicity() );
   m_pde.updatePrimitives( m_u, m_p );
   m_p.FillBoundary( geom.periodicity() );

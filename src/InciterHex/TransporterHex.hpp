@@ -75,6 +75,8 @@ class TransporterHex {
     amrex::Vector< amrex::BCRec > m_bcrec;
     //! Wall-clock timer, started at construction, for total-runtime timing
     tk::Timer m_timer;
+    //! Wall-clock timer, started when time stepping begins
+    tk::Timer m_compute_timer;
     //! \brief Discretization scheme, selected in createPartitioner() (once
     //!   the input deck's scheme choice can be validated), hence optional
     std::optional< HexScheme > m_scheme;

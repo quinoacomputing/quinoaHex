@@ -33,6 +33,9 @@ void writeFieldOutput(
   uint64_t it,
   tk::real t );
 
+//! Add a plotfile and physical time to the ParaView series index
+void appendFieldOutputSeries( const std::string& plotfile, tk::real time );
+
 } // tk::
 
 #endif // FieldWriter_h

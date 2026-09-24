@@ -7,6 +7,10 @@
 */
 // *****************************************************************************
 
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+
 #include "NoWarning/AMReX.hpp"
 #include "NoWarning/AMReX_PlotFileUtil.hpp"
 #include "Exception.hpp"
@@ -82,6 +86,45 @@ fieldValue( Field field, const auto& ua, const auto& pa,
 } // namespace
 
 void
+tk::appendFieldOutputSeries( const std::string& plotfile, tk::real time )
+{
+  if (!amrex::ParallelDescriptor::IOProcessor()) return;
+
+  const std::string filename = "plot_files.series";
+  std::ifstream input( filename );
+  std::stringstream contents;
+  contents << input.rdbuf();
+  auto text = contents.str();
+
+  std::ostringstream entry;
+  entry << "    { \"name\": \"" << plotfile
+        << "\", \"time\": " << std::setprecision(17) << time << " }";
+
+  if (text.empty()) {
+    std::ofstream output( filename );
+    output << "{ \"file-series-version\": \"1.0\", \"files\": [\n"
+           << entry.str() << "\n]}\n";
+    return;
+  }
+
+  const auto close = text.rfind(']');
+  if (close == std::string::npos)
+    Throw( "Malformed field-output series file: " + filename );
+
+  const auto previous = text.find_last_not_of(" \t\n", close - 1);
+  if (previous == std::string::npos)
+    Throw( "Malformed field-output series file: " + filename );
+
+  const auto separator = text[previous] == '[' ? "\n" : ",\n";
+  const auto insertion = previous + 1;
+  text.insert( insertion, separator );
+  text.insert( insertion + std::string(separator).size(), entry.str() );
+
+  std::ofstream output( filename, std::ios::trunc );
+  output << text;
+}
+
+void
 tk::writeFieldOutput(
   const amrex::BoxArray& ba,
   const amrex::DistributionMapping& dm,
@@ -126,7 +169,8 @@ tk::writeFieldOutput(
   }
 
   const amrex::Vector< std::string > amrex_names( names.begin(), names.end() );
+  const auto plotfile = amrex::Concatenate("plt", static_cast<int>(it), 5);
   amrex::WriteSingleLevelPlotfile(
-    amrex::Concatenate("plt", static_cast<int>(it), 5), output,
-    amrex_names, geom, t, static_cast<int>(it) );
+    plotfile, output, amrex_names, geom, t, static_cast<int>(it) );
+  appendFieldOutputSeries( plotfile, t );
 }

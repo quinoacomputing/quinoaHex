@@ -296,6 +296,10 @@ LuaParser::storeInputDeck(
   // Assemble material blocks
   // ---------------------------------------------------------------------------
 
+  if (gideck.get< tag::pde >() == inciter::ctr::PDEType::MULTIMAT &&
+      !lua_ideck["material"].valid())
+    Throw( "The multimat system requires a material block." );
+
   // solid counters
   std::size_t tmat(0), imatcntr(0), mtypei(0), isolcntr(0);
   bool is_solid(false);
@@ -1039,6 +1043,10 @@ LuaParser::storeInputDeck(
 
         storeIfSpecd< std::size_t >(lua_box[i+1], "materialid",
           box_deck[i].get< tag::materialid >(), 1);
+        if (box_deck[i].get< tag::materialid >() == 0 ||
+            box_deck[i].get< tag::materialid >() >
+              gideck.get< tag::multimat, tag::nmat >())
+          Throw("IC box materialid exceeds the number of materials.");
 
         storeIfSpecd< tk::real >(lua_box[i+1], "volume",
           box_deck[i].get< tag::volume >(), 0.0);
@@ -1090,6 +1098,14 @@ LuaParser::storeInputDeck(
 
         storeIfSpecd< tk::real >(lua_box[i+1], "zmax",
           box_deck[i].get< tag::zmax >(), 0.0);
+
+        if (box_deck[i].get< tag::xmin >() >=
+              box_deck[i].get< tag::xmax >() ||
+            box_deck[i].get< tag::ymin >() >=
+              box_deck[i].get< tag::ymax >() ||
+            box_deck[i].get< tag::zmin >() >=
+              box_deck[i].get< tag::zmax >())
+          Throw("IC box extents must have positive volume.");
 
         storeVecIfSpecd< tk::real >(lua_box[i+1], "orientation",
           box_deck[i].get< tag::orientation >(), {0.0, 0.0, 0.0});
