@@ -24,8 +24,6 @@ target_include_directories(InciterHex PUBLIC
                            ${SOL2_INCLUDE_DIRS}
                            ${PROJECT_BINARY_DIR}/../Main)
 
-target_compile_definitions(InciterHex PUBLIC QUINOA_DISABLE_CHARM)
-
 target_link_libraries(InciterHex PUBLIC PDE)
 
 set_target_properties(InciterHex PROPERTIES

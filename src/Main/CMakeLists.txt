@@ -43,8 +43,6 @@ target_include_directories(${INCITERHEX_EXECUTABLE} PRIVATE
                            ${SOL2_INCLUDE_DIRS}
                            ${PROJECT_BINARY_DIR}/../Main)
 
-target_compile_definitions(${INCITERHEX_EXECUTABLE} PRIVATE QUINOA_DISABLE_CHARM)
-
 target_link_libraries(${INCITERHEX_EXECUTABLE}
                       InciterHexControl
                       InciterHex

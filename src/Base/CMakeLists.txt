@@ -21,8 +21,6 @@ target_link_libraries(Base PUBLIC
                       ${CBLAS_LIBRARIES}
                       ${LAPACKE_LIBRARIES})
 
-target_compile_definitions(Base PUBLIC QUINOA_DISABLE_CHARM)
-
 set_target_properties(Base PROPERTIES LIBRARY_OUTPUT_NAME quinoa_base)
 
 INSTALL(TARGETS Base

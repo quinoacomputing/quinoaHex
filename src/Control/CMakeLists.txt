@@ -22,8 +22,6 @@ target_link_libraries(InciterHexControl PUBLIC
                       ${CBLAS_LIBRARIES}
                       ${LAPACKE_LIBRARIES})
 
-target_compile_definitions(InciterHexControl PUBLIC QUINOA_DISABLE_CHARM)
-
 set_target_properties(InciterHexControl PROPERTIES
                       LIBRARY_OUTPUT_NAME quinoa_inciterhexcontrol)
 
