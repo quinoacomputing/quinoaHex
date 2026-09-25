@@ -12,6 +12,7 @@
 #include <ctime>
 #include <unistd.h>
 #include <cmath>
+#include <iomanip>
 #include <limits>
 
 #include "NoWarning/AMReX.hpp"
@@ -35,6 +36,7 @@ TransporterHex::TransporterHex(
   m_bcrec(),
   m_timer(),
   m_compute_timer(),
+  m_grind_timer(),
   m_scheme(),
   m_initL2res( 0.0 ),
   m_t( 0.0 ),
@@ -122,16 +124,20 @@ TransporterHex::timeStep( bool doprint )
   m_compute_timer.zero();
   diagnostics( m_it, m_t, 0.0, doprint );  // seed baseline residual (unwritten)
   fieldOutput( m_it, m_t );
+  m_grind_timer.zero();
   tk::real dt_prev(0.0);
 
   while (m_it < nstep && m_t < term) {
-    auto dt = cfl * m_scheme->dt();
+    auto dt = m_scheme->dt();
+    amrex::ParallelDescriptor::ReduceRealMin( dt );
+    dt *= cfl;
     // Truncate the size of the last time step to avoid overstepping term
     if (m_t+dt > term) dt = term - m_t;
     m_scheme->step( m_t, dt );
     ++m_it;
     m_t += dt;
-    if (m_it % diagfreq == 0 || m_it == 1)
+    const bool diag_output = m_it % diagfreq == 0 || m_it == 1;
+    if (diag_output)
       diagnostics( m_it, m_t, dt, doprint );
 
     const bool iter_output = fofreq != disabled && m_it % fofreq == 0;
@@ -141,12 +147,61 @@ TransporterHex::timeStep( bool doprint )
       time_output = current_floor - m_field_time_floor > eps;
       if (time_output) m_field_time_floor = current_floor;
     }
-    if (iter_output || time_output) fieldOutput( m_it, m_t );
+    const bool field_output = iter_output || time_output;
+    if (field_output) fieldOutput( m_it, m_t );
+
+    status( dt, field_output, diag_output, doprint );
 
     dt_prev = dt;
   }
 
   finish(dt_prev);
+}
+
+void
+TransporterHex::status( tk::real dt,
+                        bool field,
+                        bool diagnostics,
+                        bool doprint )
+// *****************************************************************************
+// Output one-line time-step status report
+//! \param[in] dt Physical time step size
+//! \param[in] field True if field output was written this time step
+//! \param[in] diagnostics True if diagnostics were written this time step
+//! \param[in] doprint True if this rank should write to screen
+// *****************************************************************************
+{
+  const auto grind_time = static_cast<long long>(
+    1000.0 * m_grind_timer.dsec() );
+  m_grind_timer.zero();
+
+  const auto tty = m_inputdeck.get< tag::ttyi >();
+  if (!doprint || m_it % tty != 0) return;
+
+  const auto term = m_inputdeck.get< tag::term >();
+  const auto t0 = m_inputdeck.get< tag::t0 >();
+  const auto nstep = m_inputdeck.get< tag::nstep >();
+
+  tk::Timer::Watch ete, eta;
+  m_compute_timer.eta( term-t0, m_t-t0, nstep, m_it, ete, eta );
+
+  m_print << std::setfill(' ') << std::setw(8) << m_it << "  "
+          << std::scientific << std::setprecision(6)
+          << std::setw(12) << m_t << "  "
+          << dt << "  "
+          << std::setfill('0')
+          << std::setw(3) << ete.hrs.count() << ":"
+          << std::setw(2) << ete.min.count() << ":"
+          << std::setw(2) << ete.sec.count() << "  "
+          << std::setw(3) << eta.hrs.count() << ":"
+          << std::setw(2) << eta.min.count() << ":"
+          << std::setw(2) << eta.sec.count() << "  "
+          << std::scientific << std::setprecision(6) << std::setfill(' ')
+          << std::setw(9) << grind_time << "  ";
+
+  if (field) m_print << 'f';
+  if (diagnostics) m_print << 'd';
+  m_print << std::endl;
 }
 
 void

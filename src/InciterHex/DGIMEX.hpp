@@ -77,6 +77,8 @@ class DGIMEX {
     amrex::MultiFab m_un;
     //! Scratch right-hand-side storage
     amrex::MultiFab m_rhs;
+    //! Per-cell derivatives of Riemann-solution quantities
+    amrex::MultiFab m_riemannDeriv;
     //! \brief Cell volume at the start of the current time step, snapshotted
     //!   once per step (not per stage): AMR is assumed to regrid only at
     //!   step boundaries, so the volume is constant across all 3 RK stages

@@ -64,12 +64,25 @@ class PDE {
     //! Number of primitive quantities required for this PDE system
     std::size_t nprim() const { return self->nprim(); }
 
+    //! Number of components in the Riemann-derivative buffer
+    std::size_t riemannDerivNComp() const
+    { return self->riemannDerivNComp(); }
+
     //! Compute the right hand side
     void rhs( tk::real t, const amrex::MultiFab& u, const amrex::MultiFab& p,
               const amrex::Geometry& geom,
               const amrex::Vector< amrex::BCRec >& bcrec,
-              amrex::MultiFab& rhs ) const
-    { self->rhs( t, u, p, geom, bcrec, rhs ); }
+              amrex::MultiFab& rhs,
+              amrex::MultiFab& riemannDeriv ) const
+    { self->rhs( t, u, p, geom, bcrec, rhs, riemannDeriv ); }
+
+    //! Add the non-conservative integral to the right hand side
+    void nonConservativeInt( const amrex::MultiFab& u,
+                             const amrex::MultiFab& p,
+                             const amrex::MultiFab& riemannDeriv,
+                             const amrex::Geometry& geom,
+                             amrex::MultiFab& rhs ) const
+    { self->nonConservativeInt( u, p, riemannDeriv, geom, rhs ); }
 
     //! Update primitive quantities from the solution state
     void updatePrimitives( const amrex::MultiFab& u, amrex::MultiFab& p ) const
@@ -91,11 +104,19 @@ class PDE {
                                const amrex::Geometry& geom ) const = 0;
       virtual std::size_t ncomp() const = 0;
       virtual std::size_t nprim() const = 0;
+      virtual std::size_t riemannDerivNComp() const = 0;
       virtual void rhs( tk::real t, const amrex::MultiFab& u,
                          const amrex::MultiFab& p,
                          const amrex::Geometry& geom,
                          const amrex::Vector< amrex::BCRec >& bcrec,
-                         amrex::MultiFab& rhs ) const = 0;
+                         amrex::MultiFab& rhs,
+                         amrex::MultiFab& riemannDeriv ) const = 0;
+      virtual void nonConservativeInt(
+        const amrex::MultiFab& u,
+        const amrex::MultiFab& p,
+        const amrex::MultiFab& riemannDeriv,
+        const amrex::Geometry& geom,
+        amrex::MultiFab& rhs ) const = 0;
       virtual void updatePrimitives( const amrex::MultiFab& u,
                                       amrex::MultiFab& p ) const = 0;
       virtual tk::real dt( const amrex::Geometry& geom,
@@ -114,11 +135,21 @@ class PDE {
       { data.initialize( u, geom ); }
       std::size_t ncomp() const override { return data.ncomp(); }
       std::size_t nprim() const override { return data.nprim(); }
+      std::size_t riemannDerivNComp() const override
+      { return data.riemannDerivNComp(); }
       void rhs( tk::real t, const amrex::MultiFab& u, const amrex::MultiFab& p,
                 const amrex::Geometry& geom,
                 const amrex::Vector< amrex::BCRec >& bcrec,
-                amrex::MultiFab& rhs ) const override
-      { data.rhs( t, u, p, geom, bcrec, rhs ); }
+                amrex::MultiFab& rhs,
+                amrex::MultiFab& riemannDeriv ) const override
+      { data.rhs( t, u, p, geom, bcrec, rhs, riemannDeriv ); }
+      void nonConservativeInt(
+        const amrex::MultiFab& u,
+        const amrex::MultiFab& p,
+        const amrex::MultiFab& riemannDeriv,
+        const amrex::Geometry& geom,
+        amrex::MultiFab& rhs ) const override
+      { data.nonConservativeInt( u, p, riemannDeriv, geom, rhs ); }
       void updatePrimitives( const amrex::MultiFab& u,
                               amrex::MultiFab& p ) const override
       { data.updatePrimitives( u, p ); }

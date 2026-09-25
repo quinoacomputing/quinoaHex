@@ -53,6 +53,9 @@ class TransporterHex {
     //! Compute and write one row of diagnostics
     void diagnostics( uint64_t it, tk::real t, tk::real dt, bool doprint );
 
+    //! Output one-line time-step status report
+    void status( tk::real dt, bool field, bool diagnostics, bool doprint );
+
     //! Finish time stepping: write final diagnostics, print total runtime
     void finish( tk::real dt );
 
@@ -77,6 +80,8 @@ class TransporterHex {
     tk::Timer m_timer;
     //! Wall-clock timer, started when time stepping begins
     tk::Timer m_compute_timer;
+    //! Wall-clock timer measuring the duration of the latest time step
+    tk::Timer m_grind_timer;
     //! \brief Discretization scheme, selected in createPartitioner() (once
     //!   the input deck's scheme choice can be validated), hence optional
     std::optional< HexScheme > m_scheme;
