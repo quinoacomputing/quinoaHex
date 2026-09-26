@@ -2,6 +2,7 @@ project(InciterHex CXX)
 
 add_library(InciterHex
             TransporterHex.cpp
+            AMRHierarchy.cpp
             DGIMEX.cpp
             HexScheme.cpp
             ${QUINOA_SOURCE_DIR}/Base/Timer.cpp

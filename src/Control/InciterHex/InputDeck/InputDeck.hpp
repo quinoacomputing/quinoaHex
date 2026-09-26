@@ -27,8 +27,6 @@
 #include "InciterHex/Options/Limiter.hpp"
 #include "InciterHex/Options/Flux.hpp"
 #include "InciterHex/Options/Initiate.hpp"
-#include "InciterHex/Options/AMRInitial.hpp"
-#include "InciterHex/Options/AMRError.hpp"
 #include "InciterHex/Options/Material.hpp"
 #include "Options/TxtFloatFormat.hpp"
 #include "Options/Error.hpp"
@@ -271,6 +269,12 @@ using historyOutputList = tk::TaggedTuple< brigand::list<
   >
 > >;
 
+// Adaptive mesh refinement block
+using amrList = tk::TaggedTuple< brigand::list<
+  tag::frequency, std::size_t,
+  tag::levels,    std::size_t
+> >;
+
 using ConfigMembers = brigand::list<
 
   tag::title, std::string,
@@ -345,28 +349,7 @@ using ConfigMembers = brigand::list<
 
   // AMR block
   // ---------------------------------------------------------------------------
-  tag::amr, tk::TaggedTuple< brigand::list<
-    tag::amr,           bool,
-    tag::t0ref,         bool,
-    tag::dtref,         bool,
-    tag::dtref_uniform, bool,
-    tag::dtfreq,        std::size_t,
-    tag::maxlevels,     std::size_t,
-    tag::initial,       std::vector< AMRInitialType >,
-    tag::edgelist,      std::vector< std::size_t >,
-    tag::coords,        tk::TaggedTuple< brigand::list<
-      tag::xminus, tk::real,
-      tag::xplus,  tk::real,
-      tag::yminus, tk::real,
-      tag::yplus,  tk::real,
-      tag::zminus, tk::real,
-      tag::zplus,  tk::real
-    > >,
-    tag::error,         AMRErrorType,
-    tag::refvar,        std::vector< char >,
-    tag::tol_refine,    tk::real,
-    tag::tol_derefine,  tk::real
-  > >,
+  tag::amr, amrList,
 
   // Output options
   tag::field_output,   fieldOutputList,
@@ -390,16 +373,6 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
       // Default time stepping params
       get< tag::cfl >() = 0.0;
       get< tag::cfl_ramping >() = false;
-      // Default AMR settings
-      auto rmax =
-        std::numeric_limits< tk::real >::max() / 100;
-      get< tag::amr, tag::coords, tag::xminus >() = rmax;
-      get< tag::amr, tag::coords, tag::xplus >() = -rmax;
-      get< tag::amr, tag::coords, tag::yminus >() = rmax;
-      get< tag::amr, tag::coords, tag::yplus >() = -rmax;
-      get< tag::amr, tag::coords, tag::zminus >() = rmax;
-      get< tag::amr, tag::coords, tag::zplus >() = -rmax;
-
       // -----------------------------------------------------------------------
       /*
                                   Keyword vector
@@ -1236,185 +1209,23 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
         http://en.cppreference.com/w/cpp/io/manip/fixed.)"});
 
       // -----------------------------------------------------------------------
-      // h/p adaptation objects
+      // Adaptive mesh refinement
       // -----------------------------------------------------------------------
 
       keywords.insert({"amr",
         "Start configuration block configuring adaptive mesh refinement",
-        R"(This keyword is used to introduce the amr block, used to
-        configure adaptive mesh refinement.)", "block-title"});
+        R"(This keyword introduces the optional amr block. If present, both
+        frequency and levels must be specified.)", "block-title"});
 
-      keywords.insert({"t0ref", "Enable mesh refinement at t<0",
-        R"(This keyword is used to enable initial mesh refinement, which can be
-        configured to perform multiple levels of mesh refinement based on various
-        refinement criteria and configuration settings.)", "bool"});
+      keywords.insert({"frequency",
+        "Set the AMR frequency in completed time steps",
+        R"(Adapt the mesh after every specified number of completed time steps.
+        Regridding never occurs between Runge-Kutta stages.)", "uint"});
 
-      keywords.insert({"dtref", "Enable mesh refinement at t>0",
-        R"(This keyword is used to enable solution-adaptive mesh refinement during
-        time stepping.)", "bool"});
-
-      keywords.insert({"dtref_uniform",
-        "Enable mesh refinement at t>0 but only perform uniform refinement",
-        R"(This keyword is used to force uniform-only solution-adaptive mesh
-        refinement during time stepping.)", "bool"});
-
-      keywords.insert({"dtfreq",
-        "Set mesh refinement frequency during time stepping",
-        R"(This keyword is used to configure the frequency of mesh refinement
-        during time stepping.)", "uint"});
-
-      keywords.insert({"maxlevels",
-        "Set maximum allowed mesh refinement levels",
-        R"(This keyword is used to configure the maximum allowed mesh refinement
-        levels.)", "uint"});
-
-      keywords.insert({"initial",
-        "Configure initial mesh refinement (before time stepping)",
-        R"(This keyword is used to add to a list of initial mesh refinement types
-        that happens before t = 0. Allowed options are 'uniform',
-        'uniform_derefine', 'initial_conditions', 'coords', 'edgelist')",
-        "vector of strings"});
-
-      keywords.insert({"coords",
-        "Configure initial refinement using coordinate planes",
-        R"(This keyword can be used to configure entire volumes on a given side of
-        a plane in 3D space. The keyword introduces an coords block within
-        an amr block. All edges of the input mesh will be tagged for refinement
-        whose end-points lie within the given ranges.
-        Example: 'xminus 0.5' refines all edges whose end-point coordinates are
-        less than 0.5. Multiple specifications are understood by combining with
-        a logical AND. That is: 'xminus 0.5 yplus 0.3' refines all edges whose
-        end-point x coordinates are less than 0.5 AND y coordinates are larger than
-        0.3.)", "block-title"});
-
-      keywords.insert({"xminus",
-        "Configure initial refinement for coordinates lower than an x-normal plane",
-        R"(This keyword can be used to configure a mesh refinement volume for edges
-        whose end-points are less than the x coordinate of a plane perpendicular
-        to coordinate x in 3D space. The keyword must be used in a coords-block
-        within an amr-block with syntax 'xminus <real>'. All edges of the
-        input mesh will be tagged for refinement whose end-points lie less than (-)
-        the real number given. Example: 'xminus 0.5' refines all edges whose end-point
-        x-coordinates are less than 0.5.)", "real"});
-
-      keywords.insert({"xplus",
-        "Configure initial refinement for coordinates larger than an x-normal plane",
-        R"(This keyword can be used to configure a mesh refinement volume for edges
-        whose end-points are larger than the x coordinate of a plane perpendicular
-        to coordinate x in 3D space. The keyword must be used in a coords-block
-        within an amr-block with syntax 'xplus <real>'. All edges of the
-        input mesh will be tagged for refinement whose end-points lie larger than
-        (+) the real number given. Example: 'xplus 0.5' refines all edges whose
-        end-point coordinates are larger than 0.5.)", "real"});
-
-      keywords.insert({"yminus",
-        "Configure initial refinement for coordinates lower than an y-normal plane",
-        R"(This keyword can be used to configure a mesh refinement volume for edges
-        whose end-points are less than the y coordinate of a plane perpendicular
-        to coordinate y in 3D space. The keyword must be used in a coords-block
-        within an amr-block with syntax 'yminus <real>'. All edges of the
-        input mesh will be tagged for refinement whose end-points lie less than (-)
-        the real number given. Example: 'yminus 0.5' refines all edges whose end-point
-        coordinates are less than 0.5.)", "real"});
-
-      keywords.insert({"yplus",
-        "Configure initial refinement for coordinates larger than an y-normal plane",
-        R"(This keyword can be used to configure a mesh refinement volume for edges
-        whose end-points are larger than the y coordinate of a plane perpendicular
-        to coordinate y in 3D space. The keyword must be used in a coords-block
-        within an amr-block with syntax 'yplus <real>'. All edges of the
-        input mesh will be tagged for refinement whose end-points lie larger than
-        (+) the real number given. Example: 'yplus 0.5' refines all edges whose
-        end-point coordinates are larger than 0.5.)", "real"});
-
-      keywords.insert({"zminus",
-        "Configure initial refinement for coordinates lower than an z-normal plane",
-        R"(This keyword can be used to configure a mesh refinement volume for edges
-        whose end-points are less than the z coordinate of a plane perpendicular
-        to coordinate z in 3D space. The keyword must be used in a coords-block
-        within an amr-block with syntax 'zminus <real>'. All edges of the
-        input mesh will be tagged for refinement whose end-points lie less than (-)
-        the real number given. Example: 'zminus 0.5' refines all edges whose end-point
-        coordinates are less than 0.5.)", "real"});
-
-      keywords.insert({"zplus",
-        "Configure initial refinement for coordinates larger than an z-normal plane",
-        R"(This keyword can be used to configure a mesh refinement volume for edges
-        whose end-points are larger than the z coordinate of a plane perpendicular
-        to coordinate z in 3D space. The keyword must be used in a coords-block
-        within an amr-block with syntax 'zplus <real>'. All edges of the
-        input mesh will be tagged for refinement whose end-points lie larger than
-        (+) the real number given. Example: 'zplus 0.5' refines all edges whose
-        end-point coordinates are larger than 0.5.)", "real"});
-
-      keywords.insert({"edgelist",
-        "Configure edge-node pairs for initial refinement",
-        R"(This keyword can be used to configure a list of edges that are explicitly
-        tagged for initial refinement during setup in inciter. The keyword
-        introduces an edgelist block within an amr block and must
-        contain a list of integer pairs, i.e., the number of ids must be even,
-        denoting the end-points of the nodes (=edge) which should be tagged for
-        refinement.)", "vector of uints"});
-
-      keywords.insert({"error",
-        "Configure the error type for solution-adaptive mesh refinement",
-        R"(This keyword is used to select the algorithm used to estimate the error
-        for solution-adaptive mesh refinement. Available options are 'jump' and
-        'hessian')", "string"});
-
-      keywords.insert({"refvar",
-        "Configure dependent variables used for adaptive mesh refinement",
-        R"(This keyword is used to configured a list of dependent variables that
-        trigger adaptive mesh refinement based on estimating their numerical error.
-        These refinement variables are used for both initial (i.e., before time
-        stepping) mesh refinement as well as during time stepping. Only previously
-        (i.e., earlier in the input file) selected dependent variables can be
-        configured as refinement variables. Dependent variables are required to be
-        defined in all equation system configuration blocks, e.g., transport ...
-        end, by using the 'depvar' keyword. Example: transport depvar c end amr
-        refvar c end end. Selecting a particular scalar component in a system is
-        done by appending the equation number to the refvar: Example: transport
-        depvar q ncomp 3 end amr refvar q1 q2 end end, which configures two
-        refinement variables: the first and third scalar component of the previously
-        configured transport equation system.)", "vector of char"});
-
-      keywords.insert({"tol_refine", "Configure refine tolerance",
-        R"(This keyword is used to set the tolerance used to tag an edge for
-        refinement if the relative error exceeds this value.)", "real"});
-
-      keywords.insert({"tol_derefine",
-        "Configure derefine tolerance",
-        R"(This keyword is used to set the tolerance used to tag an edge for
-        derefinement if the relative error is below this value.)", "real"});
-
-      keywords.insert({"uniform",
-        "Select uniform initial mesh refinement",
-        R"(This keyword is used to select uniform initial mesh refinement.)",
-        "string"});
-
-      keywords.insert({"uniform_derefine",
-        "Select uniform initial mesh de-refinement",
-        R"(This keyword is used to select uniform initial mesh de-refinement.)",
-        "string"});
-
-      keywords.insert({"initial_conditions",
-        "Select initial-conditions-based initial mesh refinement",
-        R"(This keyword is used to select initial-conditions-based initial mesh
-        refinement.)", "string"});
-
-      keywords.insert({"jump",
-        "Error estimation based on the solution jump normalized by solution value",
-        R"(This keyword is used to select the jump-based error indicator for
-        solution-adaptive mesh refinement. The error is estimated by computing the
-        magnitude of the jump in the solution value normalized by the solution
-        value.)", "string"});
-
-      keywords.insert({"hessian",
-        "Error estimation based on the Hessian normalized by solution value",
-        R"(This keyword is used to select the Hessian-based error indicator for
-        solution-adaptive mesh refinement. The error is estimated by computing the
-        Hessian (2nd derivative matrix) of the solution normalized by sum of the
-        absolute values of the gradients at edges-end points.)", "string"});
+      keywords.insert({"levels",
+        "Set the maximum number of refined AMR levels",
+        R"(Set the maximum number of refined levels above the base level. For
+        example, levels = 2 permits hierarchy levels 0, 1, and 2.)", "uint"});
 
       // -----------------------------------------------------------------------
       // boundary condition options

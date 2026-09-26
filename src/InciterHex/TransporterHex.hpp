@@ -19,16 +19,11 @@
 #include <vector>
 
 #include "NoWarning/AMReX.hpp"
-#include "NoWarning/AMReX_Geometry.hpp"
-#include "NoWarning/AMReX_BoxArray.hpp"
-#include "NoWarning/AMReX_DistributionMapping.hpp"
-#include "NoWarning/AMReX_MultiFab.hpp"
-#include "NoWarning/AMReX_BCRec.hpp"
 
+#include "AMRHierarchy.hpp"
 #include "Print.hpp"
 #include "Timer.hpp"
 #include "DiagWriter.hpp"
-#include "HexScheme.hpp"
 #include "InciterHex/InputDeck/InputDeck.hpp"
 
 namespace inciterhex {
@@ -68,24 +63,14 @@ class TransporterHex {
     const tk::Print& m_print;
     //! Parsed input deck
     const inciter::ctr::InputDeck& m_inputdeck;
-    //! Domain geometry (physical bounds, index space, periodicity)
-    amrex::Geometry m_domainGeom;
-    //! Domain decomposition into boxes
-    amrex::BoxArray m_decompBoxArray;
-    //! Box-to-rank distribution
-    amrex::DistributionMapping m_decompMap;
-    //! \brief Per-component boundary condition types, one per solved field
-    //!   component, translated from the deck's per-face BC configuration
-    amrex::Vector< amrex::BCRec > m_bcrec;
+    //! AMR hierarchy and per-level solution state
+    std::optional< AMRHierarchy > m_amr;
     //! Wall-clock timer, started at construction, for total-runtime timing
     tk::Timer m_timer;
     //! Wall-clock timer, started when time stepping begins
     tk::Timer m_compute_timer;
     //! Wall-clock timer measuring the duration of the latest time step
     tk::Timer m_grind_timer;
-    //! \brief Discretization scheme, selected in createPartitioner() (once
-    //!   the input deck's scheme choice can be validated), hence optional
-    std::optional< HexScheme > m_scheme;
     //! \brief Initial (baseline) L2 residual norm, seeded by the first call
     //!   to diagnostics(), used to normalize later residuals
     std::vector< tk::real > m_initL2res;

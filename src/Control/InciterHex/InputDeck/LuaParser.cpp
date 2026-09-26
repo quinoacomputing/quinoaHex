@@ -739,74 +739,31 @@ LuaParser::storeInputDeck(
 
   // AMR block
   // ---------------------------------------------------------------------------
-  gideck.get< tag::amr, tag::amr >() = false;
-  gideck.get< tag::amr, tag::maxlevels >() = 2; // this is needed for outref
+
   if (lua_ideck["amr"].valid()) {
+    const auto& lua_amr = lua_ideck["amr"];
+    checkBlock< inciter::ctr::amrList::Keys >(lua_amr, "amr");
+
     auto& amr_deck = gideck.get< tag::amr >();
-    amr_deck.get< tag::amr >() = true;
 
-    // Initial refinement toggle
-    storeIfSpecd< bool >(lua_ideck["amr"], "t0ref", amr_deck.get< tag::t0ref >(),
-      false);
+    if (!lua_amr["frequency"].valid() || !lua_amr["levels"].valid())
+      Throw("The 'amr' block requires both 'frequency' and 'levels'.");
 
-    // Mesh refinement during time-stepping toggle
-    storeIfSpecd< bool >(lua_ideck["amr"], "dtref", amr_deck.get< tag::dtref >(),
-      false);
+    storeIfSpecd< std::size_t >(
+      lua_amr, "frequency", amr_deck.get< tag::frequency >(), 0);
+    storeIfSpecd< std::size_t >(
+      lua_amr, "levels", amr_deck.get< tag::levels >(), 0);
 
-    // Uniform mesh refinement during time-stepping toggle
-    storeIfSpecd< bool >(lua_ideck["amr"], "dtref_uniform",
-      amr_deck.get< tag::dtref_uniform >(), false);
-
-    // Mesh refinement frequency during time-stepping toggle
-    storeIfSpecd< std::size_t >(lua_ideck["amr"], "dtfreq",
-      amr_deck.get< tag::dtfreq >(), 3);
-
-    // Maximum AMR levels
-    storeIfSpecd< std::size_t >(lua_ideck["amr"], "maxlevels",
-      amr_deck.get< tag::maxlevels >(), 2);
-
-    // Initial AMR steps
-    storeOptVecIfSpecd< inciter::ctr::AMRInitialType, inciter::ctr::AMRInitial >(
-      lua_ideck["amr"], "initial", amr_deck.get< tag::initial >(), {});
-
-    // Initial AMR coordinate based
-    if (lua_ideck["amr"]["coords"].valid()) {
-      auto rmax = std::numeric_limits< tk::real >::max() / 100;
-
-      storeIfSpecd< tk::real >(lua_ideck["amr"]["coords"], "xminus",
-        amr_deck.get< tag::coords, tag::xminus >(), rmax);
-      storeIfSpecd< tk::real >(lua_ideck["amr"]["coords"], "xplus",
-        amr_deck.get< tag::coords, tag::xplus >(), -rmax);
-
-      storeIfSpecd< tk::real >(lua_ideck["amr"]["coords"], "yminus",
-        amr_deck.get< tag::coords, tag::yminus >(), rmax);
-      storeIfSpecd< tk::real >(lua_ideck["amr"]["coords"], "yplus",
-        amr_deck.get< tag::coords, tag::yplus >(), -rmax);
-
-      storeIfSpecd< tk::real >(lua_ideck["amr"]["coords"], "zminus",
-        amr_deck.get< tag::coords, tag::zminus >(), rmax);
-      storeIfSpecd< tk::real >(lua_ideck["amr"]["coords"], "zplus",
-        amr_deck.get< tag::coords, tag::zplus >(), -rmax);
-    }
-
-    // Initial AMR edgelist based
-    storeVecIfSpecd< std::size_t >(lua_ideck["amr"], "edgelist",
-      amr_deck.get< tag::edgelist >(), {});
-    if (amr_deck.get< tag::edgelist >().size() % 2 != 0)
-      Throw("The number of edge-nodes, marking edges as pairs of nodes, used "
-        "for explicit tagging of edges for initial mesh refineoment, is odd "
-        "(it must be even).");
-
-    // Error type for AMR
-    storeOptIfSpecd< inciter::ctr::AMRErrorType, inciter::ctr::AMRError >(
-      lua_ideck["amr"], "error", amr_deck.get< tag::error >(),
-      inciter::ctr::AMRErrorType::JUMP);
-
-    // Tolerances for refine/de-refine
-    storeIfSpecd< tk::real >(lua_ideck["amr"], "tol_refine",
-      amr_deck.get< tag::tol_refine >(), 0.2);
-    storeIfSpecd< tk::real >(lua_ideck["amr"], "tol_derefine",
-      amr_deck.get< tag::tol_derefine >(), 0.05);
+    if (amr_deck.get< tag::frequency >() == 0)
+      Throw("AMR frequency must be greater than zero.");
+    if (amr_deck.get< tag::levels >() == 0 ||
+        amr_deck.get< tag::levels >() >= 1000)
+      Throw("AMR levels must be between 1 and 999.");
+  }
+  else {
+    auto& amr_deck = gideck.get< tag::amr >();
+    amr_deck.get< tag::frequency >() = 0;
+    amr_deck.get< tag::levels >() = 0;
   }
 
   // Boundary conditions block

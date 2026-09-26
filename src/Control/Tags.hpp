@@ -125,23 +125,8 @@ DEFTAG(coord);
 DEFTAG(fn);
 
 DEFTAG(amr);
-DEFTAG(t0ref);
-DEFTAG(dtref);
-DEFTAG(dtref_uniform);
-DEFTAG(dtfreq);
-DEFTAG(maxlevels);
-DEFTAG(initial);
-DEFTAG(edgelist);
-DEFTAG(coords);
-DEFTAG(xminus);
-DEFTAG(xplus);
-DEFTAG(yminus);
-DEFTAG(yplus);
-DEFTAG(zminus);
-DEFTAG(zplus);
-DEFTAG(refvar);
-DEFTAG(tol_refine);
-DEFTAG(tol_derefine);
+DEFTAG(frequency);
+DEFTAG(levels);
 
 DEFTAG(bc);
 DEFTAG(mesh);
