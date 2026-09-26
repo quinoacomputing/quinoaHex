@@ -27,6 +27,7 @@
   #pragma GCC diagnostic ignored "-Wfloat-equal"
 #endif
 
+#include "NoWarning/AMReX_FabArray.hpp"
 #include <AMReX_PlotFileUtil.H>
 
 #if defined(__clang__)

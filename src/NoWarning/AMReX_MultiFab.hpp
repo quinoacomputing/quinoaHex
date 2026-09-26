@@ -32,6 +32,7 @@
   #pragma GCC diagnostic ignored "-Wcast-align"
 #endif
 
+#include "NoWarning/AMReX_FabArray.hpp"
 #include <AMReX_MultiFab.H>
 
 #if defined(__clang__)

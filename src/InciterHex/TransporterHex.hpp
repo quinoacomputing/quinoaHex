@@ -16,6 +16,7 @@
 #include <string>
 #include <array>
 #include <optional>
+#include <vector>
 
 #include "NoWarning/AMReX.hpp"
 #include "NoWarning/AMReX_Geometry.hpp"
@@ -87,7 +88,7 @@ class TransporterHex {
     std::optional< HexScheme > m_scheme;
     //! \brief Initial (baseline) L2 residual norm, seeded by the first call
     //!   to diagnostics(), used to normalize later residuals
-    tk::real m_initL2res;
+    std::vector< tk::real > m_initL2res;
     //! Current physical time
     tk::real m_t;
     //! Current iteration count

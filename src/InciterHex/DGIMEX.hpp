@@ -10,6 +10,8 @@
 #define DGIMEX_h
 
 #include <array>
+#include <string>
+#include <vector>
 
 #include "NoWarning/AMReX_MultiFab.hpp"
 #include "NoWarning/AMReX_iMultiFab.hpp"
@@ -48,6 +50,9 @@ class DGIMEX {
     //! Non-const-ref access to the solution vector
     amrex::MultiFab& solutionVec() { return m_u; }
 
+    //! Const-ref access to the solution at the start of the current time step
+    const amrex::MultiFab& previousSolutionVec() const { return m_un; }
+
     //! Const-ref access to the primitive variable vector
     const amrex::MultiFab& primitiveVec() const { return m_p; }
     //! Non-const-ref access to the primitive variable vector
@@ -59,6 +64,10 @@ class DGIMEX {
 
     //! Advance the solution by one time step using SSP-RK3
     void step( tk::real t, tk::real dt );
+
+    //! Names of conserved quantities for diagnostics output
+    std::vector< std::string > diagnosticNames() const
+    { return m_pde.names(); }
 
   private:
     //! Number of SSP-RK3 stages

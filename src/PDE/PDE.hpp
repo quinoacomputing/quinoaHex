@@ -15,6 +15,8 @@
 
 #include <cstddef>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "NoWarning/AMReX_MultiFab.hpp"
 #include "NoWarning/AMReX_iMultiFab.hpp"
@@ -94,6 +96,9 @@ class PDE {
                  const amrex::iMultiFab& srcFlag ) const
     { return self->dt( geom, u, p, srcFlag ); }
 
+    //! Names of conserved quantities for diagnostics output
+    std::vector< std::string > names() const { return self->names(); }
+
   private:
     //! Concept is a pure virtual base class specifying the concrete PDE
     //! interface, used polymorphically
@@ -123,6 +128,7 @@ class PDE {
                             const amrex::MultiFab& u,
                             const amrex::MultiFab& p,
                             const amrex::iMultiFab& srcFlag ) const = 0;
+      virtual std::vector< std::string > names() const = 0;
     };
 
     //! Model models the Concept above by deriving from it and overriding
@@ -157,6 +163,8 @@ class PDE {
                    const amrex::MultiFab& p,
                    const amrex::iMultiFab& srcFlag ) const override
       { return data.dt( geom, u, p, srcFlag ); }
+      std::vector< std::string > names() const override
+      { return data.names(); }
       T data;
     };
 

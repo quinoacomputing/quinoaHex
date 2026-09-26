@@ -19,6 +19,8 @@
 #define HexScheme_h
 
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "NoWarning/AMReX_MultiFab.hpp"
 #include "NoWarning/AMReX_BoxArray.hpp"
@@ -72,6 +74,10 @@ class HexScheme {
     //! Non-const access to the solution state
     amrex::MultiFab& solutionVec() { return self->solutionVec(); }
 
+    //! Const access to the solution at the start of the current time step
+    const amrex::MultiFab& previousSolutionVec() const
+    { return self->previousSolutionVec(); }
+
     //! Const access to the primitive variable vector
     const amrex::MultiFab& primitiveVec() const { return self->primitiveVec(); }
     //! Non-const access to the primitive variable vector
@@ -82,6 +88,10 @@ class HexScheme {
 
     //! Advance the solution by one time step
     void step( tk::real t, tk::real dt ) { self->step( t, dt ); }
+
+    //! Names of conserved quantities for diagnostics output
+    std::vector< std::string > diagnosticNames() const
+    { return self->diagnosticNames(); }
 
   private:
     //! Concept is a pure virtual base class specifying the concrete scheme
@@ -96,10 +106,12 @@ class HexScheme {
                            const amrex::Vector< amrex::BCRec >& bcrec ) = 0;
       virtual const amrex::MultiFab& solutionVec() const = 0;
       virtual amrex::MultiFab& solutionVec() = 0;
+      virtual const amrex::MultiFab& previousSolutionVec() const = 0;
       virtual const amrex::MultiFab& primitiveVec() const = 0;
       virtual amrex::MultiFab& primitiveVec() = 0;
       virtual tk::real dt() const = 0;
       virtual void step( tk::real t, tk::real dt ) = 0;
+      virtual std::vector< std::string > diagnosticNames() const = 0;
     };
 
     //! Model models the Concept above by deriving from it and overriding
@@ -115,11 +127,15 @@ class HexScheme {
       const amrex::MultiFab& solutionVec() const override
       { return data.solutionVec(); }
       amrex::MultiFab& solutionVec() override { return data.solutionVec(); }
+      const amrex::MultiFab& previousSolutionVec() const override
+      { return data.previousSolutionVec(); }
       const amrex::MultiFab& primitiveVec() const override
       { return data.primitiveVec(); }
       amrex::MultiFab& primitiveVec() override { return data.primitiveVec(); }
       tk::real dt() const override { return data.dt(); }
       void step( tk::real t, tk::real dt ) override { data.step( t, dt ); }
+      std::vector< std::string > diagnosticNames() const override
+      { return data.diagnosticNames(); }
       T data;
     };
 

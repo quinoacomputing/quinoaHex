@@ -402,6 +402,8 @@ class MultiMatHex {
         tk::real volm = dx[0]*dx[1]*dx[2];
 
         amrex::LoopOnCpu( box, [&] ( int i, int j, int k) {
+          ncn.fill(0.0);
+
           // Bulk properties
           tk::real rhob(0.0);
           amrex::GpuArray< tk::real, 3 > dap{{ 0, 0, 0 }};
@@ -454,6 +456,78 @@ class MultiMatHex {
       }
     }
 
+    //! Compute finite pressure-relaxation volume integrals
+    //! \param[in] u Solution state
+    //! \param[in] p Primitive variable vector
+    //! \param[in] geom Domain geometry, used for cell size and volume
+    //! \param[in,out] rhs Right hand side to accumulate into
+    void pressureRelaxationInt( const amrex::MultiFab& u,
+                                const amrex::MultiFab& p,
+                                const amrex::Geometry& geom,
+                                amrex::MultiFab& rhs ) const
+    {
+      const auto* dx = geom.CellSize();
+      const auto length =
+        std::min( dx[0], std::min(dx[1], dx[2]) ) / 2.0;
+      const auto volm = dx[0] * dx[1] * dx[2];
+      const auto ct =
+        m_inputdeck.get< tag::multimat, tag::prelax_timescale >();
+      const int nmat = static_cast<int>(m_nmat);
+
+      for (amrex::MFIter mfi(u); mfi.isValid(); ++mfi) {
+        const auto& uarr = u.array(mfi);
+        const auto& parr = p.array(mfi);
+        const auto& rhsarr = rhs.array(mfi);
+        const auto& box = mfi.validbox();
+
+        amrex::LoopOnCpu( box, [&] (int i, int j, int k) {
+          // get pressures and bulk modulii
+          amrex::GpuArray< tk::real, MaxMat > apmat{};
+          amrex::GpuArray< tk::real, MaxMat > kmat{};
+          amrex::GpuArray< int, MaxMat > do_relax{};
+          tk::real pb(0.0), nume(0.0), deno(0.0), trelax(0.0);
+          bool is_relax(false);
+
+          for (int m=0; m<nmat; ++m) {
+            const auto kui = static_cast<std::size_t>(m);
+            const auto arhomat = uarr(i,j,k,densityIdx(nmat,m));
+            const auto alphamat = uarr(i,j,k,volfracIdx(nmat,m));
+
+            if (alphamat >= volfracPRelaxLim()) {
+              apmat[m] = parr(i,j,k,pressureIdx(nmat,m));
+              const auto amat =
+                m_mat_blk[kui].template compute< inciter::EOS::soundspeed >(
+                  arhomat, apmat[m], alphamat, kui );
+              kmat[m] = arhomat * amat * amat;
+              pb += apmat[m];
+
+              // relaxation parameters
+              trelax = std::max( trelax, ct*length/amat );
+              nume += alphamat * apmat[m] / kmat[m];
+              deno += alphamat * alphamat / kmat[m];
+
+              do_relax[m] = 1;
+              is_relax = true;
+            }
+          }
+
+          tk::real p_relax(0.0);
+          if (is_relax) p_relax = nume / deno;
+
+          // compute pressure relaxation terms
+          for (int m=0; m<nmat; ++m) {
+            if (do_relax[m] == 1) {
+              const auto alphamat = uarr(i,j,k,volfracIdx(nmat,m));
+              const auto s_alpha = (apmat[m] - p_relax*alphamat) *
+                (alphamat/kmat[m]) / trelax;
+              rhsarr(i,j,k,volfracIdx(nmat,m)) += volm * s_alpha;
+              rhsarr(i,j,k,energyIdx(nmat,m)) -= volm * pb * s_alpha;
+            }
+          }
+        } );
+      }
+    }
+
     //! \brief Compute the right hand side
     //! \param[in] t Physical time
     //! \param[in] u Solution state
@@ -462,9 +536,10 @@ class MultiMatHex {
     //! \param[in] bcrec Per-direction low/high boundary condition types
     //! \param[in,out] rhs Right hand side to fill
     //! \param[in,out] riemannDeriv Per-cell derivative buffer to fill
-    //! \details Accumulates the interior-face, boundary-face, volume, and
-    //!   physics-source contributions. DGIMEX communicates rhs and
-    //!   riemannDeriv before adding the non-conservative integral.
+    //! \details Accumulates the interior-face, boundary-face, volume,
+    //!   physics-source, and pressure-relaxation contributions. DGIMEX
+    //!   communicates rhs and riemannDeriv before adding the non-conservative
+    //!   integral.
     void rhs( [[maybe_unused]] tk::real t,
               const amrex::MultiFab& u,
               const amrex::MultiFab& p,
@@ -482,8 +557,8 @@ class MultiMatHex {
 
       for (const auto& phys : m_physics) phys.physSrc( rhs );
 
-      // TODO(user): pressure relaxation volume integral
-      // (tk::pressureRelaxationInt).
+      if (m_inputdeck.get< tag::multimat, tag::prelax >())
+        pressureRelaxationInt( u, p, geom, rhs );
     }
 
     //! \brief Update primitive quantities from the solution state
@@ -585,9 +660,21 @@ class MultiMatHex {
       return std::min( mindt, dt_p );
     }
 
-    //! Names of integral quantities to be output to diagnostics file
-    //! (skeleton, empty)
-    std::vector< std::string > names() const { return {}; }
+    //! Names of conserved quantities to be output to diagnostics file
+    std::vector< std::string > names() const
+    {
+      std::vector< std::string > n;
+      for (std::size_t k=0; k<m_nmat; ++k)
+        n.push_back( "f" + std::to_string(k+1) );
+      for (std::size_t k=0; k<m_nmat; ++k)
+        n.push_back( "fr" + std::to_string(k+1) );
+      n.push_back( "ru" );
+      n.push_back( "rv" );
+      n.push_back( "rw" );
+      for (std::size_t k=0; k<m_nmat; ++k)
+        n.push_back( "fre" + std::to_string(k+1) );
+      return n;
+    }
 
     //! \brief Compute specific total energy (skeleton, empty)
     //! \param[in] e Element id for which specific total energy is required

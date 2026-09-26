@@ -14,6 +14,7 @@
 #include <cmath>
 #include <iomanip>
 #include <limits>
+#include <numeric>
 
 #include "NoWarning/AMReX.hpp"
 #include "NoWarning/AMReX_Print.hpp"
@@ -21,6 +22,7 @@
 
 #include "QuinoaConfig.hpp"
 #include "FieldWriter.hpp"
+#include "MultiMatIndexing.hpp"
 
 using inciterhex::TransporterHex;
 
@@ -38,7 +40,7 @@ TransporterHex::TransporterHex(
   m_compute_timer(),
   m_grind_timer(),
   m_scheme(),
-  m_initL2res( 0.0 ),
+  m_initL2res(),
   m_t( 0.0 ),
   m_it( 0 ),
   m_field_time_floor( 0.0 )
@@ -122,7 +124,6 @@ TransporterHex::timeStep( bool doprint )
   }
 
   m_compute_timer.zero();
-  diagnostics( m_it, m_t, 0.0, doprint );  // seed baseline residual (unwritten)
   fieldOutput( m_it, m_t );
   m_grind_timer.zero();
   tk::real dt_prev(0.0);
@@ -477,6 +478,8 @@ TransporterHex::echoDomain() const
   m_print.item( "Number of cells (nx,ny,nz)",
     std::to_string(nc[0]) + ',' + std::to_string(nc[1]) + ',' +
     std::to_string(nc[2]) );
+  m_print.item( "Total number of cells",
+                std::to_string(m_domainGeom.Domain().numPts()) );
   m_print.item( "Number of boxes",
                 std::to_string( m_decompBoxArray.size() ) );
   m_print.item( "Number of processing elements",
@@ -519,7 +522,12 @@ TransporterHex::diagHeader( bool doprint ) const
   tk::DiagWriter dw( "diag", diag.get< tag::format >(),
                       diag.get< tag::precision >() );
 
-  std::vector< std::string > names{ "L2(u)", "L2(u-IC)", "L2(du)", "mE" };
+  const auto var = m_scheme->diagnosticNames();
+  std::vector< std::string > names;
+
+  for (const auto& v : var) names.push_back( "L2(" + v + ')' );
+  for (const auto& v : var) names.push_back( "L2(d" + v + ')' );
+  names.push_back( "mE" );
 
   dw.header( names );
 }
@@ -533,18 +541,47 @@ TransporterHex::diagnostics( uint64_t it, tk::real t, tk::real dt,
 //! \param[in] t Physical time
 //! \param[in] dt Time step size
 //! \param[in] doprint True if this rank should write the file
-//! \details amrex::MultiFab::norm2() reduces across ranks internally, so,
-//!   unlike real Transporter, no Charm++-style reduction target is needed
-//!   here to compute the (unnormalized) L2 norm of the solution.
+//! \details AMReX norm and sum functions reduce across MPI ranks internally
 // *****************************************************************************
 {
-  const auto l2u = m_scheme->solutionVec().norm2( 0 );
+  const auto& u = m_scheme->solutionVec();
+  const auto& un = m_scheme->previousSolutionVec();
+  const int ncomp = u.nComp();
+  amrex::Vector< int > comps(static_cast<std::size_t>(ncomp));
+  std::iota( begin(comps), end(comps), 0 );
 
-  if (it == 0) {
-    // Seed the baseline residual on the first call; not itself written.
-    m_initL2res = l2u;
-    return;
+  const auto* dx = m_domainGeom.CellSize();
+  const auto cellvol = dx[0] * dx[1] * dx[2];
+  const auto meshvol = cellvol *
+    static_cast<tk::real>(m_domainGeom.Domain().numPts());
+
+  auto l2u = u.norm2( comps );
+  for (auto& norm : l2u) norm *= std::sqrt(cellvol / meshvol);
+
+  std::vector< tk::real > l2res(static_cast<std::size_t>(ncomp), 0.0);
+  for (amrex::MFIter mfi(u); mfi.isValid(); ++mfi) {
+    const auto& uarr = u.array(mfi);
+    const auto& unarr = un.array(mfi);
+    amrex::LoopOnCpu( mfi.validbox(), [&] (int i, int j, int k) {
+      for (int c=0; c<ncomp; ++c) {
+        const auto du = uarr(i,j,k,c) - unarr(i,j,k,c);
+        l2res[static_cast<std::size_t>(c)] += du * du;
+      }
+    } );
   }
+  amrex::ParallelDescriptor::ReduceRealSum( l2res.data(), ncomp );
+  for (auto& norm : l2res) norm = std::sqrt(cellvol * norm);
+
+  if (m_initL2res.empty())
+    m_initL2res.assign( begin(l2res), end(l2res) );
+  for (std::size_t c=0; c<l2res.size(); ++c)
+    l2res[c] /= m_initL2res[c] + 1.0e-12;
+
+  const auto nmat = static_cast<int>(
+    m_inputdeck.get< tag::multimat, tag::nmat >() );
+  tk::real totalenergy(0.0);
+  for (int m=0; m<nmat; ++m)
+    totalenergy += cellvol * u.sum( energyIdx(nmat,m) );
 
   if (!doprint) return;
 
@@ -553,9 +590,10 @@ TransporterHex::diagnostics( uint64_t it, tk::real t, tk::real dt,
   tk::DiagWriter dw( "diag", diag.get< tag::format >(),
                       diag.get< tag::precision >(), std::ios_base::app );
 
-  // No time-stepping history exists yet, so error/residual columns are
-  // placeholders until real time stepping is ported.
-  std::vector< tk::real > diagnostics{ l2u, 0.0, 0.0, 0.0 };
+  std::vector< tk::real > diagnostics;
+  diagnostics.insert( end(diagnostics), begin(l2u), end(l2u) );
+  diagnostics.insert( end(diagnostics), begin(l2res), end(l2res) );
+  diagnostics.push_back( totalenergy );
 
   dw.diag( it, t, dt, diagnostics );
 }
@@ -567,7 +605,10 @@ TransporterHex::finish( tk::real dt )
 //! \param[in] dt Time step size at final time step
 // *****************************************************************************
 {
-  diagnostics( m_it, m_t, dt, amrex::ParallelDescriptor::IOProcessor() );
+  const auto diagfreq =
+    m_inputdeck.get< tag::diagnostics, tag::interval >();
+  if (m_it % diagfreq != 0 && m_it != 1)
+    diagnostics( m_it, m_t, dt, amrex::ParallelDescriptor::IOProcessor() );
 
   if (!amrex::ParallelDescriptor::IOProcessor()) return;
 
