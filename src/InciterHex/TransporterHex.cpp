@@ -162,12 +162,9 @@ TransporterHex::echoInputDeck() const
     m_print.item( "Maximum refined AMR levels", amr_levels );
   }
 
-  const auto& meshes = m_inputdeck.get< tag::mesh >();
   const auto& depvars = m_inputdeck.get< tag::depvar >();
-  for (std::size_t i=0; i<meshes.size(); ++i) {
-    m_print.item( "Dependent var name and assoc. mesh", std::string{depvars[i]}
-      + " - " + meshes[i].get< tag::filename >() );
-  }
+  for (auto depvar : depvars)
+    m_print.item( "Dependent variable", std::string{depvar} );
 
   // Print I/O filenames
   m_print.section( "Input/Output filenames and directories" );
@@ -368,6 +365,8 @@ TransporterHex::timeStep( bool doprint )
     if (diag_output)
       diagnostics( m_it, m_t, dt, doprint );
 
+    const bool adapted = m_amr->adapt( m_it, m_t );
+
     const bool iter_output = fofreq != disabled && m_it % fofreq == 0;
     bool time_output = false;
     if (fotime > eps) {
@@ -378,7 +377,7 @@ TransporterHex::timeStep( bool doprint )
     const bool field_output = iter_output || time_output;
     if (field_output) fieldOutput( m_it, m_t );
 
-    status( dt, field_output, diag_output, doprint );
+    status( dt, field_output, diag_output, adapted, doprint );
 
     dt_prev = dt;
   }
@@ -390,12 +389,14 @@ void
 TransporterHex::status( tk::real dt,
                         bool field,
                         bool diagnostics,
+                        bool adapted,
                         bool doprint )
 // *****************************************************************************
 // Output one-line time-step status report
 //! \param[in] dt Physical time step size
 //! \param[in] field True if field output was written this time step
 //! \param[in] diagnostics True if diagnostics were written this time step
+//! \param[in] adapted True if the AMR hierarchy was adapted this time step
 //! \param[in] doprint True if this rank should write to screen
 // *****************************************************************************
 {
@@ -429,6 +430,7 @@ TransporterHex::status( tk::real dt,
 
   if (field) m_print << 'f';
   if (diagnostics) m_print << 'd';
+  if (adapted) m_print << 'h';
   m_print << std::endl;
 }
 
@@ -449,7 +451,7 @@ TransporterHex::fieldOutput( uint64_t it, tk::real t )
   const auto nmat = static_cast<int>(
     m_inputdeck.get< tag::multimat, tag::nmat >() );
   tk::writeFieldOutput( m_amr->boxArray(0), m_amr->DistributionMap(0),
-    m_amr->solutionVec(), m_amr->primitiveVec(), nmat, names,
+    m_amr->solutionVec(0), m_amr->primitiveVec(0), nmat, names,
     m_amr->Geom(0), it, t );
 }
 
@@ -538,8 +540,8 @@ TransporterHex::diagnostics( uint64_t it, tk::real t, tk::real dt,
 //! \details AMReX norm and sum functions reduce across MPI ranks internally
 // *****************************************************************************
 {
-  const auto& u = m_amr->solutionVec();
-  const auto& un = m_amr->previousSolutionVec();
+  const auto& u = m_amr->solutionVec(0);
+  const auto& un = m_amr->previousSolutionVec(0);
   const int ncomp = u.nComp();
   amrex::Vector< int > comps(static_cast<std::size_t>(ncomp));
   std::iota( begin(comps), end(comps), 0 );

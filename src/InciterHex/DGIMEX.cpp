@@ -8,6 +8,7 @@
 // *****************************************************************************
 
 #include "DGIMEX.hpp"
+#include "NoWarning/AMReX_FillPatchUtil.hpp"
 
 using inciterhex::DGIMEX;
 
@@ -41,16 +42,34 @@ DGIMEX::setup( const amrex::BoxArray& ba,
 
   // Initialization
   m_pde.initialize( m_u, geom );
-  m_u.FillBoundary( geom.periodicity() );
-  m_pde.updatePrimitives( m_u, m_p );
-  m_p.FillBoundary( geom.periodicity() );
-
   const auto* dx = geom.CellSize();
   m_voln = dx[0] * dx[1] * dx[2];
   m_geom = geom;
   m_bcrec = bcrec;
 
+  updateBndryAndPrimitives();
   m_srcFlag.setVal( 0 );
+}
+
+void
+DGIMEX::updateBndryAndPrimitives()
+// *****************************************************************************
+// Update solution boundaries and primitives from the conserved state
+// *****************************************************************************
+{
+  m_u.FillBoundary( m_geom.periodicity() );
+  m_pde.updatePrimitives( m_u, m_p );
+  m_p.FillBoundary( m_geom.periodicity() );
+}
+
+amrex::Interpolater*
+DGIMEX::prolongation() const
+// *****************************************************************************
+// Return the coarse-to-fine prolongation operator for DGIMEX
+//! \return Piecewise-constant prolongation operator
+// *****************************************************************************
+{
+  return &amrex::pc_interp;
 }
 
 void
@@ -97,11 +116,7 @@ DGIMEX::step( tk::real t, tk::real dt )
     amrex::MultiFab::LinComb( m_u, rkcoef[0][s], m_un, 0, rkcoef[1][s], m_u, 0,
       0, ncomp, /* nghost = */ 0 );
 
-    // Update solution vector across boundaries
-    m_u.FillBoundary( m_geom.periodicity() );
-
-    // Compute primitive vector from updated solution vector
-    m_pde.updatePrimitives( m_u, m_p );
-    m_p.FillBoundary( m_geom.periodicity() );
+    // Update solution boundaries and primitive variables
+    updateBndryAndPrimitives();
   }
 }

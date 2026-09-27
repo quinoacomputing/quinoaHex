@@ -9,6 +9,7 @@
 #ifndef AMRHierarchy_h
 #define AMRHierarchy_h
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -40,17 +41,20 @@ class AMRHierarchy : public amrex::AmrCore {
     //! Advance the level-zero solution by one time step
     void step( tk::real time, tk::real dt ) { scheme(0).step(time,dt); }
 
-    //! Const access to the level-zero solution state
-    const amrex::MultiFab& solutionVec() const
-    { return scheme(0).solutionVec(); }
+    //! Adapt the hierarchy at a completed-step boundary when scheduled
+    bool adapt( uint64_t it, tk::real time );
 
-    //! Const access to the previous level-zero solution state
-    const amrex::MultiFab& previousSolutionVec() const
-    { return scheme(0).previousSolutionVec(); }
+    //! Const access to a level's solution state
+    const amrex::MultiFab& solutionVec( int lev ) const
+    { return scheme(lev).solutionVec(); }
 
-    //! Const access to the level-zero primitive state
-    const amrex::MultiFab& primitiveVec() const
-    { return scheme(0).primitiveVec(); }
+    //! Const access to a level's previous solution state
+    const amrex::MultiFab& previousSolutionVec( int lev ) const
+    { return scheme(lev).previousSolutionVec(); }
+
+    //! Const access to a level's primitive state
+    const amrex::MultiFab& primitiveVec( int lev ) const
+    { return scheme(lev).primitiveVec(); }
 
     //! Names of conserved quantities for diagnostics output
     std::vector< std::string > diagnosticNames() const
@@ -89,8 +93,30 @@ class AMRHierarchy : public amrex::AmrCore {
     //! Same discretization scheme type and independent state on each level
     amrex::Vector< std::optional< HexScheme > > m_scheme;
 
+    //! Construct the hierarchy-selected scheme and allocate one level's state
+    HexScheme createScheme( int lev, const amrex::BoxArray& ba,
+                            const amrex::DistributionMapping& dm ) const;
+
+    //! Initialize a fine level by interpolation from its coarse parent
+    void interpolateFromCoarse( int lev, tk::real time );
+
+    //! Fill a level's same-level and coarse/fine ghost cells
+    void fillPatch( int lev, tk::real time );
+
+    //! Average fine conserved states onto covered coarse cells
+    void averageDown();
+
+    //! \brief Boundary condition records repeated for every state component as
+    //!   required for AMReX's fill APIs
+    amrex::Vector< amrex::BCRec > boundaryConditions( int ncomp ) const
+    {
+      return amrex::Vector< amrex::BCRec >(
+        static_cast<std::size_t>(ncomp), m_bcrec[0] );
+    }
+
     //! Access a level's discretization scheme
     HexScheme& scheme( int lev );
+
     //! Const access to a level's discretization scheme
     const HexScheme& scheme( int lev ) const;
 };

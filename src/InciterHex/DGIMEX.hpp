@@ -24,6 +24,8 @@
 #include "InciterHex/InputDeck/InputDeck.hpp"
 #include "PDE.hpp"
 
+namespace amrex { class Interpolater; }
+
 namespace inciterhex {
 
 //! Concrete cell-centered discretization scheme
@@ -55,8 +57,6 @@ class DGIMEX {
 
     //! Const-ref access to the primitive variable vector
     const amrex::MultiFab& primitiveVec() const { return m_p; }
-    //! Non-const-ref access to the primitive variable vector
-    amrex::MultiFab& primitiveVec() { return m_p; }
 
     //! Compute allowable time step size
     tk::real dt() const
@@ -64,6 +64,12 @@ class DGIMEX {
 
     //! Advance the solution by one time step using SSP-RK3
     void step( tk::real t, tk::real dt );
+
+    //! Update solution boundaries and primitives from the conserved state
+    void updateBndryAndPrimitives();
+
+    //! Return the scheme's coarse-to-fine prolongation operator
+    amrex::Interpolater* prolongation() const;
 
     //! Names of conserved quantities for diagnostics output
     std::vector< std::string > diagnosticNames() const

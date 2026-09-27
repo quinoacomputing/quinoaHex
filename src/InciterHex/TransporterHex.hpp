@@ -50,7 +50,8 @@ class TransporterHex {
     void diagnostics( uint64_t it, tk::real t, tk::real dt, bool doprint );
 
     //! Output one-line time-step status report
-    void status( tk::real dt, bool field, bool diagnostics, bool doprint );
+    void status( tk::real dt, bool field, bool diagnostics, bool adapted,
+                 bool doprint );
 
     //! Finish time stepping: write final diagnostics, print total runtime
     void finish( tk::real dt );

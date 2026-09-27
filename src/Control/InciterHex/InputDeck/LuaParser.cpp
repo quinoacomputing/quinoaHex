@@ -50,6 +50,12 @@ namespace grm {
 
 using inciter::LuaParser;
 
+namespace {
+
+constexpr std::size_t max_amr_levels = 10;
+
+} // namespace
+
 LuaParser::LuaParser( const tk::Print& /*print*/,
                       const inciterhex::ctr::CmdLine& cmdline,
                       ctr::InputDeck& inputdeck ) :
@@ -133,14 +139,6 @@ LuaParser::storeInputDeck(
     "cfl_ramping_steps", gideck.get< tag::cfl_ramping_steps >(), 100);
   storeIfSpecd< uint32_t >(
     lua_ideck, "ttyi", gideck.get< tag::ttyi >(), 1);
-  storeIfSpecd< bool >(lua_ideck, "implicit_timestepping",
-    gideck.get< tag::implicit_timestepping >(), false);
-  storeIfSpecd< bool >(
-    lua_ideck, "steady_state", gideck.get< tag::steady_state >(), false);
-  storeIfSpecd< tk::real >(
-    lua_ideck, "residual", gideck.get< tag::residual >(), 1.0e-8);
-  storeIfSpecd< uint32_t >(
-    lua_ideck, "rescomp", gideck.get< tag::rescomp >(), 1);
   storeIfSpecd< uint32_t >(
     lua_ideck, "imex_runge_kutta", gideck.get< tag::imex_runge_kutta >(), 0);
   storeIfSpecd< uint32_t >(
@@ -153,13 +151,12 @@ LuaParser::storeInputDeck(
     lua_ideck, "operator_split_plasticity",
     gideck.get< tag::operator_split_plasticity >(), 0);
 
-  // Operator-split plasticity cannot coexist with unsplit IMEX or BDF1
+  // Operator-split plasticity cannot coexist with unsplit IMEX
   if (gideck.get< tag::operator_split_plasticity >() &&
-      (gideck.get< tag::imex_runge_kutta >() ||
-       gideck.get< tag::implicit_timestepping >()))
+      gideck.get< tag::imex_runge_kutta >())
     Throw("operator_split_plasticity is mutually exclusive with "
-      "imex_runge_kutta and implicit_timestepping. Enable only one time "
-      "integration scheme for the stiff plasticity terms.");
+      "imex_runge_kutta. Enable only one time integration scheme for the "
+      "stiff plasticity terms.");
 
   if (gideck.get< tag::cfl >() < 1e-12)
     Throw("No CFL has been specified in the preceeding block. Use "
@@ -169,12 +166,10 @@ LuaParser::storeInputDeck(
   // ---------------------------------------------------------------------------
   using inciter::ctr::SchemeType;
   storeOptIfSpecd< SchemeType, inciter::ctr::Scheme >(
-    lua_ideck, "scheme", gideck.get< tag::scheme >(), SchemeType::ALECG);
+    lua_ideck, "scheme", gideck.get< tag::scheme >(), SchemeType::DGP0);
   storeOptIfSpecd< inciter::ctr::LimiterType, inciter::ctr::Limiter >(
     lua_ideck, "limiter", gideck.get< tag::limiter >(),
     inciter::ctr::LimiterType::NOLIMITER);
-  storeIfSpecd< tk::real >(
-    lua_ideck, "cweight", gideck.get< tag::cweight >(), 1.0);
   storeIfSpecd< tk::real >(
     lua_ideck, "shock_detector_coeff",
     gideck.get< tag::shock_detector_coeff >(), 1.0);
@@ -183,10 +178,6 @@ LuaParser::storeInputDeck(
   storeIfSpecd< bool >(
     lua_ideck, "limsol_projection", gideck.get< tag::limsol_projection >(),
     true);
-  storeIfSpecd< tk::real >(
-    lua_ideck, "lowspeed_kp", gideck.get< tag::lowspeed_kp >(), 0.0);
-  storeIfSpecd< tk::real >(
-    lua_ideck, "lowspeed_ku", gideck.get< tag::lowspeed_ku >(), 1.0);
 
   // configure solutions DOFs
   auto scheme = gideck.get< tag::scheme >();
@@ -199,18 +190,13 @@ LuaParser::storeInputDeck(
     ndof = rdof = 4;
   } else if (scheme == SchemeType::DGP2) {
     ndof = rdof = 10;
-  } else if (scheme == SchemeType::PDG) {
-    ndof = rdof = 10;
-  } else if (scheme != SchemeType::DGP0 &&
-      scheme != SchemeType::ALECG &&
-      scheme != SchemeType::OversetFE) {
+  } else if (scheme != SchemeType::DGP0) {
     Throw("Scheme type not configured in configure_scheme");
   }
 
   // PDE options
   // ---------------------------------------------------------------------------
 
-  char depvar_cnt = 'a';
   gideck.get< tag::depvar >().resize(1);
 
   // check multimat
@@ -253,42 +239,6 @@ LuaParser::storeInputDeck(
 
     // number of equations in PDE system are determined based on materials
   }
-
-  // check multispecies
-  if (lua_ideck["multispecies"].valid()) {
-
-    checkBlock< inciter::ctr::multispeciesList::Keys >(lua_ideck["multispecies"],
-      "multispecies");
-
-    gideck.get< tag::pde >() = inciter::ctr::PDEType::MULTISPECIES;
-    storeIfSpecd< std::size_t >(
-      lua_ideck["multispecies"], "nspec",
-      gideck.get< tag::multispecies, tag::nspec >(), 1);
-    storeOptIfSpecd< inciter::ctr::ProblemType, inciter::ctr::Problem >(
-      lua_ideck["multispecies"], "problem",
-      gideck.get< tag::multispecies, tag::problem >(),
-      inciter::ctr::ProblemType::USER_DEFINED);
-    storeOptIfSpecd< inciter::ctr::PhysicsType, inciter::ctr::Physics >(
-      lua_ideck["multispecies"], "physics",
-      gideck.get< tag::multispecies, tag::physics >(),
-      inciter::ctr::PhysicsType::EULER);
-    gideck.get< tag::depvar >()[0] = 'a';
-    storeOptIfSpecd< inciter::ctr::FluxType, inciter::ctr::Flux >(
-      lua_ideck, "flux", gideck.get< tag::flux >(),
-      inciter::ctr::FluxType::AUSM);
-
-    // store number of equations in PDE system
-    // nspec: species mass conservation equations,
-    // 3: momentum equations,
-    // 1: total energy equation.
-    gideck.get< tag::ncomp >() =
-      gideck.get< tag::multispecies, tag::nspec >() + 3 + 1;
-  }
-
-  // number of species, for future use
-  std::size_t nspec(1);
-  if (gideck.get< tag::pde >() == inciter::ctr::PDEType::MULTISPECIES)
-    nspec = gideck.get< tag::multispecies, tag::nspec >();
 
   // add depvar to deck::depvars so it can be selected as outvar later
   tk::grm::depvars.insert( gideck.get< tag::depvar >()[0] );
@@ -409,7 +359,7 @@ LuaParser::storeInputDeck(
     }
   }
 
-  // Mesh specification block (for overset)
+  // Structured mesh specification block
   // ---------------------------------------------------------------------------
   if (lua_ideck["mesh"].valid()) {
     const sol::table& lua_mesh = lua_ideck["mesh"];
@@ -420,152 +370,31 @@ LuaParser::storeInputDeck(
 
       checkBlock< inciter::ctr::meshList::Keys >(lua_mesh[i+1], "mesh");
 
-      // filename
-      storeIfSpecd< std::string >(lua_mesh[i+1], "filename",
-        mesh_deck[i].get< tag::filename >(), "");
+      if (!lua_mesh[i+1]["extents"].valid())
+        Throw("Mesh block requires 'extents' (xlo,xhi,ylo,yhi,zlo,zhi).");
+      storeVecIfSpecd< tk::real >(lua_mesh[i+1], "extents",
+        mesh_deck[i].get< tag::extents >(), {});
+      if (mesh_deck[i].get< tag::extents >().size() != 6)
+        Throw("Mesh 'extents' requires 6 values: xlo,xhi,ylo,yhi,zlo,zhi.");
 
-      // location
-      storeVecIfSpecd< tk::real >(lua_mesh[i+1], "location",
-        mesh_deck[i].get< tag::location >(), {0.0, 0.0, 0.0});
-      if (mesh_deck[i].get< tag::location >().size() != 3)
-        Throw("Mesh location requires 3 coordinates.");
-
-      // orientation
-      storeVecIfSpecd< tk::real >(lua_mesh[i+1], "orientation",
-        mesh_deck[i].get< tag::orientation >(), {0.0, 0.0, 0.0});
-      if (mesh_deck[i].get< tag::orientation >().size() != 3)
-        Throw("Mesh orientation requires 3 rotation angles.");
-
-      // mass
-      storeIfSpecd< tk::real >(lua_mesh[i+1], "mass",
-        mesh_deck[i].get< tag::mass >(), 0.0);
-
-      // moment of inertia tensor
-      storeVecVecIfSpecd< tk::real >(lua_mesh[i+1], "moment_of_inertia",
-        mesh_deck[i].get< tag::moment_of_inertia >(),
-        {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}});
-      auto& storage = mesh_deck[i].get< tag::moment_of_inertia >();
-      if (storage.size() != 3)
-        Throw("Incorrect number of moment_of_inertia vectors"
-          "specified. Expected 3 vectors");
-      for (std::size_t k=0; k<storage.size(); ++k){
-        if (storage[k].size() != 3)
-          Throw("Incorrect size of 'moment_of_inertia' vector " + 
-            std::to_string(k+1) +" specified. Expected size 3");
-      }
-
-      // center of mass
-      storeVecIfSpecd< tk::real >(lua_mesh[i+1], "center_of_mass",
-        mesh_deck[i].get< tag::center_of_mass >(), {0.0, 0.0, 0.0});
-      if (mesh_deck[i].get< tag::center_of_mass >().size() != 3)
-        Throw("Mesh center of mass requires 3 coordinates.");
-
-      // body force
-      storeVecIfSpecd< tk::real >(lua_mesh[i+1], "body_force",
-        mesh_deck[i].get< tag::body_force >(), {0.0, 0.0, 0.0});
-      if (mesh_deck[i].get< tag::body_force >().size() != 3)
-        Throw("Mesh body force requires 3 coordinates.");
-
-      // extents/ncells: required only when no mesh file is given, i.e. a
-      // structured box domain (inciterhex use case). Real inciter decks
-      // always specify a filename, so this never fires for them.
-      if (mesh_deck[i].get< tag::filename >().empty()) {
-        if (!lua_mesh[i+1]["extents"].valid())
-          Throw("Mesh block " + std::to_string(i+1) + " missing required "
-            "'extents' (xlo,xhi,ylo,yhi,zlo,zhi) when 'filename' is not "
-            "specified.");
-        storeVecIfSpecd< tk::real >(lua_mesh[i+1], "extents",
-          mesh_deck[i].get< tag::extents >(), {});
-        if (mesh_deck[i].get< tag::extents >().size() != 6)
-          Throw("Mesh 'extents' requires 6 values: xlo,xhi,ylo,yhi,zlo,zhi.");
-
-        if (!lua_mesh[i+1]["ncells"].valid())
-          Throw("Mesh block " + std::to_string(i+1) + " missing required "
-            "'ncells' (nx,ny,nz) when 'filename' is not specified.");
-        storeVecIfSpecd< uint64_t >(lua_mesh[i+1], "ncells",
-          mesh_deck[i].get< tag::ncells >(), {});
-        if (mesh_deck[i].get< tag::ncells >().size() != 3)
-          Throw("Mesh 'ncells' requires 3 values: nx,ny,nz.");
-      }
-
-      // Assign depvar for overset mesh
-      if (i > 0) {
-        ++depvar_cnt;
-        gideck.get< tag::depvar >().push_back(depvar_cnt);
-
-        // add depvar to deck::depvars so it can be selected as outvar later
-        tk::grm::depvars.insert(depvar_cnt);
-      }
+      if (!lua_mesh[i+1]["ncells"].valid())
+        Throw("Mesh block requires 'ncells' (nx,ny,nz).");
+      storeVecIfSpecd< uint64_t >(lua_mesh[i+1], "ncells",
+        mesh_deck[i].get< tag::ncells >(), {});
+      if (mesh_deck[i].get< tag::ncells >().size() != 3)
+        Throw("Mesh 'ncells' requires 3 values: nx,ny,nz.");
     }
+    if (mesh_deck.size() != 1)
+      Throw("InciterHex supports exactly one structured mesh.");
   }
   else {
     // TODO: remove double-specification of defaults
     auto& mesh_deck = gideck.get< tag::mesh >();
     mesh_deck.resize(1);
-    mesh_deck[0].get< tag::filename >() = "";
-    mesh_deck[0].get< tag::location >() = {0.0, 0.0, 0.0};
-    mesh_deck[0].get< tag::orientation >() = {0.0, 0.0, 0.0};
-    mesh_deck[0].get< tag::mass >() = 0.0;
-    mesh_deck[0].get< tag::moment_of_inertia >() = {{0.0, 0.0, 0.0},
-                                                    {0.0, 0.0, 0.0},
-                                                    {0.0, 0.0, 0.0}};
-    mesh_deck[0].get< tag::center_of_mass >() = {0.0, 0.0, 0.0};
-    mesh_deck[0].get< tag::body_force >() = {0.0, 0.0, 0.0};
   }
 
   Assert(gideck.get< tag::mesh >().size() == gideck.get< tag::depvar >().size(),
     "Number of depvar not equal to the number of meshes.");
-
-  // Rigid body motion block for overset meshes
-  // ---------------------------------------------------------------------------
-  if (lua_ideck["rigid_body_motion"].valid()) {
-
-    Assert(gideck.get< tag::mesh >().size() > 1,
-      "Multiple meshes (overset) needed for rigid body motion.");
-
-    // check that rigid body mass is provided
-    const auto mesh_deck = gideck.get< tag::mesh >();
-    for (std::size_t i=1; i<mesh_deck.size(); ++i) {
-      Assert(mesh_deck[i].get< tag::mass >() > 1e-10,
-        "Mass of body required for overset meshes with rigid body motion.");
-    }
-
-    auto& rbm_deck = gideck.get< tag::rigid_body_motion >();
-
-    rbm_deck.get< tag::rigid_body_movt >() = true;
-
-    // degrees of freedom
-    storeIfSpecd< std::size_t >(
-      lua_ideck["rigid_body_motion"], "rigid_body_dof",
-      rbm_deck.get< tag::rigid_body_dof >(), 3);
-    if (rbm_deck.get< tag::rigid_body_dof >() != 3 &&
-      rbm_deck.get< tag::rigid_body_dof >() != 6)
-      Throw("Only 3 or 6 rigid body DOFs supported.");
-
-    // symmetry plane
-    storeVecIfSpecd< tk::real >(
-      lua_ideck["rigid_body_motion"], "symmetry_plane",
-      rbm_deck.get< tag::symmetry_plane >(), { 0 } );
-    if (rbm_deck.get< tag::rigid_body_dof >() == 3 &&
-       rbm_deck.get< tag::symmetry_plane >().size() != 3 )
-      Throw("A vector of size 3 must be supplied for 3 DOF rigid body motion.");
-    if (rbm_deck.get< tag::rigid_body_dof >() == 6 &&
-       rbm_deck.get< tag::symmetry_plane >().size() == 3 )
-      Throw("Symmetry plane has been specified for 6DOF motion.");
-
-    //! TODO:
-    // If sym_dir is not an eigenvector of the moment_of_inertia tensor, it
-    // is possible there may be rotation of the body about axes other than
-    // the axis of symmetry. The user may be expecting this, but provide an
-    // initial warning in case they are not.
-  }
-  else {
-    // TODO: remove double-specification of defaults
-    auto& rbm_deck = gideck.get< tag::rigid_body_motion >();
-    rbm_deck.get< tag::rigid_body_movt >() = false;
-    rbm_deck.get< tag::rigid_body_dof >() = 0;
-    rbm_deck.get< tag::symmetry_plane >() = {};
-  }
 
   // Field output block
   // ---------------------------------------------------------------------------
@@ -757,8 +586,8 @@ LuaParser::storeInputDeck(
     if (amr_deck.get< tag::frequency >() == 0)
       Throw("AMR frequency must be greater than zero.");
     if (amr_deck.get< tag::levels >() == 0 ||
-        amr_deck.get< tag::levels >() >= 1000)
-      Throw("AMR levels must be between 1 and 999.");
+        amr_deck.get< tag::levels >() > max_amr_levels)
+      Throw("AMR levels must be between 1 and 10.");
   }
   else {
     auto& amr_deck = gideck.get< tag::amr >();
@@ -789,34 +618,6 @@ LuaParser::storeInputDeck(
 
       storeVecIfSpecd< std::size_t >(sol_bc[i+1], "symmetry",
         bc_deck[i].get< tag::symmetry >(), {});
-
-      if (sol_bc[i+1]["inlet"].valid()) {
-        const sol::table& sol_inbc = sol_bc[i+1]["inlet"];
-        auto& inbc_deck = bc_deck[i].get< tag::inlet >();
-        inbc_deck.resize(sol_inbc.size());
-
-        for (std::size_t j=0; j<inbc_deck.size(); ++j) {
-          storeVecIfSpecd< uint64_t >(sol_inbc[j+1], "sideset",
-            inbc_deck[j].get< tag::sideset >(), {});
-
-          storeVecIfSpecd< tk::real >(sol_inbc[j+1], "velocity",
-            inbc_deck[j].get< tag::velocity >(), {0.0, 0.0, 0.0});
-          if (inbc_deck[j].get< tag::velocity >().size() != 3)
-            Throw("Inlet velocity requires 3 components.");
-
-          storeIfSpecd< tk::real >(sol_inbc[j+1], "pressure",
-            inbc_deck[j].get< tag::pressure >(), 0.0);
-
-          storeIfSpecd< tk::real >(sol_inbc[j+1], "temperature",
-            inbc_deck[j].get< tag::temperature >(), 0.0);
-
-          storeIfSpecd< std::size_t >(sol_inbc[j+1], "materialid",
-            inbc_deck[j].get< tag::materialid >(), 1);
-        }
-      }
-
-      storeVecIfSpecd< std::size_t >(sol_bc[i+1], "outlet",
-        bc_deck[i].get< tag::outlet >(), {});
 
       storeVecIfSpecd< std::size_t >(sol_bc[i+1], "farfield",
         bc_deck[i].get< tag::farfield >(), {});
@@ -854,36 +655,21 @@ LuaParser::storeInputDeck(
         }
       }
 
-      // Back pressure BC
-      if (sol_bc[i+1]["back_pressure"].valid()) {
-        const sol::table& sol_bpbc = sol_bc[i+1]["back_pressure"];
-        auto& bpbc_deck = bc_deck[i].get< tag::back_pressure >();
-
-        storeVecIfSpecd< std::size_t >(sol_bpbc, "sideset",
-          bpbc_deck.get< tag::sideset >(), {});
-
-        if (!sol_bpbc["pressure"].valid())
-          Throw("Pressure is required for back pressure BC.");
-
-        storeIfSpecd< tk::real >(sol_bpbc, "pressure",
-          bpbc_deck.get< tag::pressure >(), 0.0);
-      }
-
-      // Velocity for inlet/farfield
+      // Velocity for farfield
       storeVecIfSpecd< tk::real >(sol_bc[i+1], "velocity",
         bc_deck[i].get< tag::velocity >(), {0.0, 0.0, 0.0});
       if (bc_deck[i].get< tag::velocity >().size() != 3)
         Throw("BC velocity requires 3 components.");
 
-      // Pressure for inlet/outlet/farfield
+      // Pressure for farfield
       storeIfSpecd< tk::real >(sol_bc[i+1], "pressure",
         bc_deck[i].get< tag::pressure >(), 0.0);
 
-      // Density for inlet/outlet/farfield
+      // Density for farfield
       storeIfSpecd< tk::real >(sol_bc[i+1], "density",
         bc_deck[i].get< tag::density >(), 0.0);
 
-      // Temperature for inlet/outlet/farfield
+      // Temperature for farfield
       storeIfSpecd< tk::real >(sol_bc[i+1], "temperature",
         bc_deck[i].get< tag::temperature >(), 0.0);
 
@@ -891,27 +677,13 @@ LuaParser::storeInputDeck(
       storeIfSpecd< tk::real >(sol_bc[i+1], "wall_temperature",
         bc_deck[i].get< tag::wall_temperature >(), 300.0);
 
-      // Mass fractions for inlet/farfield
-      storeVecIfSpecd< tk::real >(sol_bc[i+1], "mass_fractions",
-        bc_deck[i].get< tag::mass_fractions >(),
-        std::vector< tk::real >(nspec, 1.0/static_cast<tk::real>(nspec)));
-      if (bc_deck[i].get< tag::mass_fractions >().size() != nspec)
-        Throw("BC mass fraction has incorrect number of species. "
-          "Expected " + std::to_string(nspec));
-
-      // Material-id for inlet/outlet/farfield
+      // Material-id for farfield
       storeIfSpecd< std::size_t >(sol_bc[i+1], "materialid",
         bc_deck[i].get< tag::materialid >(), 1);
 
-      // AMReX box-face BCs: required only when the mesh this bc entry
-      // refers to has no 'filename', i.e. a structured box domain
-      // (inciterhex use case). Real inciter decks always specify a
-      // filename, so this never fires for them.
+      // AMReX box-face BCs for the structured InciterHex domain.
       const auto& bc_meshes = bc_deck[i].get< tag::mesh >();
-      const auto& mesh_deck_bc = gideck.get< tag::mesh >();
-      if (!bc_meshes.empty() && bc_meshes[0]-1 < mesh_deck_bc.size() &&
-          mesh_deck_bc[bc_meshes[0]-1].get< tag::filename >().empty())
-      {
+      if (!bc_meshes.empty()) {
         const auto& facekw = { "bc_xlo", "bc_xhi", "bc_ylo", "bc_yhi",
                                 "bc_zlo", "bc_zhi" };
         for (const auto& kw : facekw)
@@ -946,10 +718,7 @@ LuaParser::storeInputDeck(
       ++ic;
     }
   }
-  else if (gideck.get< tag::scheme >() == inciter::ctr::SchemeType::ALECG ||
-           gideck.get< tag::scheme >() == inciter::ctr::SchemeType::OversetFE)
-    gideck.get< tag::bc >().resize(1);
-  // error checking for unspecified BC's
+  // Error checking for unspecified BC's
   else
     Throw("No boundary conditions specified in input file.");
 
@@ -969,13 +738,6 @@ LuaParser::storeInputDeck(
 
     storeIfSpecd< tk::real >(lua_ideck["ic"], "temperature",
       ic_deck.get< tag::temperature >(), 0.0);
-
-    storeVecIfSpecd< tk::real >(lua_ideck["ic"], "mass_fractions",
-      ic_deck.get< tag::mass_fractions >(),
-      std::vector< tk::real >(nspec, 1.0/static_cast<tk::real>(nspec)));
-    if (ic_deck.get< tag::mass_fractions >().size() != nspec)
-      Throw("IC mass fraction has incorrect number of species. "
-        "Expected " + std::to_string(nspec));
 
     storeIfSpecd< tk::real >(lua_ideck["ic"], "density",
       ic_deck.get< tag::density >(), 0.0);
@@ -1030,13 +792,6 @@ LuaParser::storeInputDeck(
 
         storeIfSpecd< tk::real >(lua_box[i+1], "temperature",
           box_deck[i].get< tag::temperature >(), 0.0);
-
-        storeVecIfSpecd< tk::real >(lua_box[i+1], "mass_fractions",
-          box_deck[i].get< tag::mass_fractions >(),
-          std::vector< tk::real >(nspec, 1.0/static_cast<tk::real>(nspec)));
-        if (box_deck[i].get< tag::mass_fractions >().size() != nspec)
-          Throw("IC box mass fraction has incorrect number of species. "
-            "Expected " + std::to_string(nspec));
 
         storeIfSpecd< tk::real >(lua_box[i+1], "xmin",
           box_deck[i].get< tag::xmin >(), 0.0);
@@ -1138,13 +893,6 @@ LuaParser::storeInputDeck(
         storeIfSpecd< tk::real >(lua_meshblock[i+1], "temperature",
           mblk_deck[i].get< tag::temperature >(), 0.0);
 
-        storeVecIfSpecd< tk::real >(lua_meshblock[i+1], "mass_fractions",
-          mblk_deck[i].get< tag::mass_fractions >(),
-          std::vector< tk::real >(nspec, 1.0/static_cast<tk::real>(nspec)));
-        if (mblk_deck[i].get< tag::mass_fractions >().size() != nspec)
-          Throw("IC meshblock mass fraction has incorrect number of species. "
-            "Expected " + std::to_string(nspec));
-
         storeOptIfSpecd< inciter::ctr::InitiateType, inciter::ctr::Initiate >(
           lua_meshblock[i+1], "initiate", mblk_deck[i].get< tag::initiate >(),
           inciter::ctr::InitiateType::IMPULSE);
@@ -1174,8 +922,6 @@ LuaParser::storeInputDeck(
     ic_deck.get< tag::density >() = 0.0;
     ic_deck.get< tag::energy >() = 0.0;
     ic_deck.get< tag::velocity >() = {0.0, 0.0, 0.0};
-    ic_deck.get< tag::mass_fractions >() =
-      std::vector< tk::real >(nspec, 1.0/static_cast<tk::real>(nspec));
   }
 }
 
@@ -1220,10 +966,9 @@ LuaParser::registerMaterials(
     checkStoreMatProp(sol_mat[imat+1], "pstiff", ntype,
       mati_deck.get< tag::pstiff >());
 
-    // mu (dynamic viscosity) and 'viscous' keyword
+    // mu (dynamic viscosity)
     if (!sol_mat[imat+1]["mu"].valid())
       sol_mat[imat+1]["mu"] = std::vector< tk::real >(ntype, 0.0);
-    else gideck.get< tag::multimat, tag::viscous >() = true;
     checkStoreMatProp(sol_mat[imat+1], "mu", ntype, mati_deck.get< tag::mu >());
   }
   // Linear Mie-Gruneisen materials
@@ -1414,123 +1159,4 @@ LuaParser::checkStoreMatProp(
   // store values from table to inputdeck
   storeVecIfSpecd< tk::real >(table, key, storage,
     std::vector< tk::real >(vecsize, 0.0));
-}
-
-void
-LuaParser::checkStoreMatPropVec(
-  const sol::table table,
-  const std::string key,
-  std::size_t nspec,
-  std::size_t vecsize,
-  std::vector<std::vector< tk::real >>& storage )
-// *****************************************************************************
-//  Check and store material property vector into inpudeck storage
-//! \param[in] table Sol-table which contains said property
-//! \param[in] key Key for said property in Sol-table
-//! \param[in] nspec Number of species
-//! \param[in] vecsize Number of said property in Sol-table (based on number of
-//!   coefficients for the defined species)
-//! \param[in,out] storage Storage space in inputdeck where said property is
-//!   to be stored
-// *****************************************************************************
-{
-  // check validity of table
-  if (!table[key].valid())
-    Throw("Material property '" + key + "' not specified");
-  if (sol::table(table[key]).size() != nspec)
-    Throw("Incorrect number of '" + key + "' vectors specified. Expected " +
-      std::to_string(nspec) + " vectors");
-
-  storage.resize(nspec);
-
-  const auto& tableentry = table[key];
-  for (std::size_t k=0; k < nspec; k++) {
-    if (sol::table(tableentry[k+1]).size() != vecsize)
-      Throw("Incorrect number of '" + key + "' entries in vector of species "
-        + std::to_string(k+1) + " specified. Expected " +
-        std::to_string(vecsize));
-
-    // store values from table to inputdeck
-    for (std::size_t i=0; i<vecsize; ++i)
-      storage[k].push_back(tableentry[k+1][i+1]);
-  }
-}
-
-void
-LuaParser::checkStoreMatPropVecVec(
-  const sol::table table,
-  const std::string key,
-  std::size_t nspec,
-  std::size_t vecsize1,
-  std::size_t vecsize2,
-  std::vector<std::vector<std::vector< tk::real >>>& storage )
-// *****************************************************************************
-//  Check and store material property vector into inpudeck storage
-//! \param[in] table Sol-table which contains said property
-//! \param[in] key Key for said property in Sol-table
-//! \param[in] nspec Number of species
-//! \param[in] vecsize1 Outer number of said property in Sol-table (based on
-//!   number of coefficients for the defined species)
-//! \param[in] vecsize2 Inner number of said property in Sol-table (based on
-//!   number of coefficients for the defined species)
-//! \param[in,out] storage Storage space in inputdeck where said property is
-//!   to be stored
-// *****************************************************************************
-{
-  // check validity of table
-  if (!table[key].valid())
-    Throw("Material property '" + key + "' not specified");
-  if (sol::table(table[key]).size() != nspec)
-    Throw("Incorrect number of '" + key + "' vectors specified. Expected " +
-      std::to_string(nspec) + " vectors");
-
-  storage.resize(nspec);
-
-  const auto& tableentry = table[key];
-  for (std::size_t k=0; k < nspec; k++) {
-    if (sol::table(tableentry[k+1]).size() != vecsize1)
-      Throw("Incorrect outer number of '" + key + "' entries in vector of species "
-        + std::to_string(k+1) + " specified. Expected " +
-        std::to_string(vecsize1));
-
-    // store values from table to inputdeck
-    for (std::size_t i=0; i<vecsize1; ++i) {
-      if (sol::table(tableentry[k+1][i+1]).size() != vecsize2)
-        Throw("Incorrect inner number of '" + key + "' entries in vector of species "
-          + std::to_string(k+1) + " specified. Expected " +
-          std::to_string(vecsize2));
-      std::vector< tk::real > temp_storage;
-      for (std::size_t j=0; j<vecsize2; j++)
-        temp_storage.push_back(tableentry[k+1][i+1][j+1]);
-      storage[k].push_back(temp_storage);
-    }
-  }
-}
-
-void
-LuaParser::checkStoreMatPropBool(
-  const sol::table table,
-  const std::string key,
-  std::size_t vecsize,
-  std::vector< bool >& storage )
-// *****************************************************************************
-//  Check and store material property boolean into inpudeck storage
-//! \param[in] table Sol-table which contains said property
-//! \param[in] key Key for said property in Sol-table
-//! \param[in] vecsize Number of said property in Sol-table (based on number of
-//!   materials that are of the same eos type
-//! \param[in,out] storage Storage space in inputdeck where said property is
-//!   to be stored
-// *****************************************************************************
-{
-  // check validity of table
-  if (!table[key].valid())
-    Throw("Material property '" + key + "' not specified");
-  if (sol::table(table[key]).size() != vecsize)
-    Throw("Incorrect number of '" + key + "'s specified. Expected " +
-      std::to_string(vecsize));
-
-  // store values from table to inputdeck
-  storeVecIfSpecd< bool >(table, key, storage,
-    std::vector< bool >(vecsize, true));
 }

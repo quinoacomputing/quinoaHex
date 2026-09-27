@@ -38,17 +38,6 @@ namespace ctr {
 
 using ncomp_t = std::size_t;
 
-using bclist = tk::TaggedTuple< brigand::list<
-  tag::dirichlet,        std::vector< std::size_t >,
-  tag::symmetry,         std::vector< std::size_t >,
-  tag::outlet,           std::vector< std::size_t >,
-  tag::farfield,         std::vector< std::size_t >,
-  tag::extrapolate,      std::vector< std::size_t >,
-  tag::noslipwall,       std::vector< std::size_t >,
-  tag::slipwall,         std::vector< std::size_t >,
-  tag::isothermal_wall,  std::vector< std::size_t >
-> >;
-
 // MultiMat
 using multimatList = tk::TaggedTuple< brigand::list<
   tag::physics,          PhysicsType,
@@ -58,17 +47,7 @@ using multimatList = tk::TaggedTuple< brigand::list<
   tag::prelax_timescale, tk::real,
   tag::intsharp,         int,
   tag::intsharp_param,   tk::real,
-  tag::problem,          ProblemType,
-  tag::viscous,          bool
-> >;
-
-// MultiSpecies
-using multispeciesList = tk::TaggedTuple< brigand::list<
-  tag::physics,          PhysicsType,
-  tag::nspec,            std::size_t,
-  tag::problem,          ProblemType,
-  tag::viscous,          bool,
-  tag::Sutherland,       bool
+  tag::problem,          ProblemType
 > >;
 
 // Material/EOS object
@@ -96,27 +75,7 @@ using materialList = tk::TaggedTuple< brigand::list<
   tag::s1,                 std::vector< tk::real >,
   tag::cv,                 std::vector< tk::real >,
   tag::k,                  std::vector< tk::real >,
-  tag::plasticity_reltime, std::vector< tk::real >,
-  tag::temp_ref,  std::vector< tk::real >,
-  tag::mu_ref,    std::vector< tk::real >,
-  tag::C,         std::vector< tk::real >
-> >;
-
-// Species/EOS object
-using speciesList = tk::TaggedTuple< brigand::list<
-  tag::id,        std::vector< uint64_t >,
-  tag::gamma,     std::vector< tk::real >,
-  tag::cv,        std::vector< tk::real >,
-  tag::pstiff,    std::vector< tk::real >,
-  tag::R,         std::vector< tk::real >,
-  tag::cp_coeff,  std::vector< std::vector< std::vector< tk::real > > >,
-  tag::t_range,   std::vector< std::vector< tk::real > >,
-  tag::dH_ref,    std::vector< tk::real >,
-  tag::mu,        std::vector< tk::real >,
-  tag::spec_name, std::vector< std::string >,
-  tag::temp_ref,  std::vector< tk::real >,
-  tag::mu_ref,    std::vector< tk::real >,
-  tag::C,         std::vector< tk::real >
+  tag::plasticity_reltime, std::vector< tk::real >
 > >;
 
 // Boundary conditions block
@@ -124,7 +83,6 @@ using bcList = tk::TaggedTuple< brigand::list<
   tag::mesh,             std::vector< std::size_t >,
   tag::dirichlet,        std::vector< std::size_t >,
   tag::symmetry,         std::vector< std::size_t >,
-  tag::outlet,           std::vector< std::size_t >,
   tag::farfield,         std::vector< std::size_t >,
   tag::extrapolate,      std::vector< std::size_t >,
   tag::noslipwall,       std::vector< std::size_t >,
@@ -135,27 +93,13 @@ using bcList = tk::TaggedTuple< brigand::list<
   tag::density,          tk::real,
   tag::temperature,      tk::real,
   tag::wall_temperature, tk::real,
-  tag::mass_fractions,   std::vector< tk::real >,
   tag::materialid,       std::size_t,
-  tag::inlet,            std::vector<
-    tk::TaggedTuple< brigand::list<
-      tag::sideset,      std::vector< uint64_t >,
-      tag::velocity,     std::vector< tk::real >,
-      tag::pressure,     tk::real,
-      tag::temperature,  tk::real,
-      tag::materialid,   std::size_t
-    > >
-  >,
   tag::timedep,     std::vector<
     tk::TaggedTuple< brigand::list<
       tag::sideset,    std::vector< uint64_t >,
       tag::fn,         std::vector< tk::real >
     > >
   >,
-  tag::back_pressure, tk::TaggedTuple< brigand::list<
-    tag::sideset,  std::vector< std::size_t >,
-    tag::pressure, tk::real
-  > >,
   tag::bc_xlo, std::string,
   tag::bc_xhi, std::string,
   tag::bc_ylo, std::string,
@@ -175,7 +119,6 @@ using boxList = tk::TaggedTuple< brigand::list<
   tag::energy,         tk::real,
   tag::energy_content, tk::real,
   tag::temperature,    tk::real,
-  tag::mass_fractions, std::vector< tk::real >,
   tag::xmin,           tk::real,
   tag::xmax,           tk::real,
   tag::ymin,           tk::real,
@@ -202,7 +145,6 @@ using meshblockList = tk::TaggedTuple< brigand::list<
   tag::energy,         tk::real,
   tag::energy_content, tk::real,
   tag::temperature,    tk::real,
-  tag::mass_fractions, std::vector< tk::real >,
   tag::initiate,       inciter::ctr::InitiateType,
   tag::point,          std::vector< tk::real >,
   tag::init_time,      tk::real,
@@ -215,7 +157,6 @@ using icList = tk::TaggedTuple< brigand::list<
   tag::materialid,     std::size_t,
   tag::pressure,       tk::real,
   tag::temperature,    tk::real,
-  tag::mass_fractions, std::vector< tk::real >,
   tag::density,        tk::real,
   tag::energy,         tk::real,
   tag::velocity,       std::vector< tk::real >,
@@ -223,15 +164,8 @@ using icList = tk::TaggedTuple< brigand::list<
   tag::meshblock,      std::vector< meshblockList >
 > >;
 
-// Overset mesh block
+// Structured mesh block
 using meshList = tk::TaggedTuple< brigand::list<
-  tag::filename,          std::string,
-  tag::location,          std::vector< tk::real >,
-  tag::orientation,       std::vector< tk::real >,
-  tag::mass,              tk::real,
-  tag::moment_of_inertia, std::vector< std::vector< tk::real > >,
-  tag::center_of_mass,    std::vector< tk::real >,
-  tag::body_force,        std::vector< tk::real >,
   tag::extents,           std::vector< tk::real >,
   tag::ncells,            std::vector< uint64_t >
 > >;
@@ -293,23 +227,14 @@ using ConfigMembers = brigand::list<
   tag::imex_abstol,      tk::real,
   tag::operator_split_plasticity, uint32_t,
 
-  // steady-state solver options
-  tag::implicit_timestepping, bool,
-  tag::steady_state,          bool,
-  tag::residual,              tk::real,
-  tag::rescomp,               uint32_t,
-
   // discretization scheme choices
   tag::scheme,      SchemeType,
   tag::ndof,        std::size_t,
   tag::rdof,        std::size_t,
   tag::flux,        FluxType,
-  tag::lowspeed_kp, tk::real,
-  tag::lowspeed_ku, tk::real,
 
   // limiter options
   tag::limiter,              LimiterType,
-  tag::cweight,              tk::real,
   tag::shock_detector_coeff, tk::real,
   tag::accuracy_test,        bool,
   tag::limsol_projection,    bool,
@@ -318,7 +243,6 @@ using ConfigMembers = brigand::list<
   tag::ncomp,        std::size_t,
   tag::pde,          PDEType,
   tag::multimat,     multimatList,
-  tag::multispecies, multispeciesList,
 
   // Dependent variable name
   tag::depvar, std::vector< char >,
@@ -326,8 +250,6 @@ using ConfigMembers = brigand::list<
   tag::sys, std::map< std::size_t, std::size_t >,
 
   tag::material, std::vector< materialList >,
-
-  tag::species, std::vector< speciesList >,
 
   tag::matidxmap, tk::TaggedTuple< brigand::list<
     tag::eosidx, std::vector< std::size_t >,
@@ -339,13 +261,6 @@ using ConfigMembers = brigand::list<
   tag::bc, std::vector< bcList >,
   tag::ic, icList,
   tag::mesh, std::vector< meshList >,
-
-  // Rigid-body motion solver
-  tag::rigid_body_motion, tk::TaggedTuple< brigand::list<
-    tag::rigid_body_movt, bool,
-    tag::rigid_body_dof,  std::size_t,
-    tag::symmetry_plane,  std::vector< tk::real >
-  > >,
 
   // AMR block
   // ---------------------------------------------------------------------------
@@ -439,16 +354,6 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
         R"(This keyword is used to specify the interval in time steps for screen
         output during a simulation.)", "uint"});
 
-      keywords.insert({"implicit_timestepping",
-        "Toggle use of an implicit time-stepping scheme",
-        R"(This keywords is used to trigger implicit time integration BDF1
-        (backward Euler) for the DG/DGP1/DGP2/PDG spatial discretizations. This
-        will activate the implicit BDF1 scheme which replaces the explicit RK3
-        that is usually used. This requires PDE-specific implementation of the
-        Jacobian matrix. Jacobian implementation is complete only for
-        PDEType::MULTISPECIES, i.e. implicit_timestepping can only be used for
-        multispecies currently.)", "bool"});
-
       keywords.insert({"imex_runge_kutta",
         "Toggle use of IMplicit-EXplicit Runge-Kutta scheme",
         R"(This keywords is used to turn IMEX integrator on/off for solid materials
@@ -485,48 +390,13 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
         advances all equations over the full time step, then the plastic terms
         are relaxed once per step by a per-element backward-Euler solve. The
         non-linear solver reuses imex_maxiter/imex_reltol/imex_abstol. Mutually
-        exclusive with imex_runge_kutta and implicit_timestepping.)",
+        exclusive with imex_runge_kutta.)",
         "uint 0/1"});
-
-      // -----------------------------------------------------------------------
-      // steady-state solver options
-      // -----------------------------------------------------------------------
-
-      keywords.insert({"steady_state", "March to steady state",
-        R"(This keyword is used indicate that local time stepping should be used
-        to march towards a stationary solution.)", "bool"});
-
-      keywords.insert({"residual",
-        "Set the convergence criterion for the residual to reach",
-        R"(This keyword is used to specify a convergence criterion for the local
-        time stepping marching to steady state, below which the simulation is
-        considered converged.)", "real"});
-
-      keywords.insert({"rescomp",
-        "Equation system component index for convergence",
-        R"(This keyword is used to specify a single integer that is used to denote
-        the equation component index in the complete system of equations
-        configured, to use for the convergence criterion for local
-        time stepping marching towards steady state.)", "uint"});
 
       keywords.insert({"scheme", "Select discretization scheme",
         R"(This keyword is used to select a spatial discretization scheme,
         necessarily connected to the temporal discretization scheme. See
         Control/InciterHex/Options/Scheme.hpp for valid options.)", "string"});
-
-      keywords.insert({"alecg",
-        "Select continuous Galerkin with ALE + Runge-Kutta",
-        R"(This keyword is used to select the continuous Galerkin finite element
-        scheme in the arbitrary Lagrangian-Eulerian (ALE) reference frame combined
-        with Runge-Kutta (RK) time stepping.
-        See Control/InciterHex/Options/Scheme.hpp for other valid options.)"});
-
-      keywords.insert({"oversetfe",
-        "Select continuous Galerkin finite element with overset meshes + "
-        "Runge-Kutta",
-        R"(This keyword is used to select the continuous Galerkin finite element
-        scheme with Runge-Kutta (RK) time stepping, combined with overset grids.
-        See Control/InciterHex/Options/Scheme.hpp for other valid options.)"});
 
       keywords.insert({"dgp0",
         "Select 1st-order discontinuous Galerkin discretization + Runge-Kutta",
@@ -561,14 +431,6 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
         spatial discretization also selects the Runge-Kutta scheme for time
         discretization. See Control/InciterHex/Options/Scheme.hpp for other
         valid options.)"});
-
-      keywords.insert({"pdg",
-        "Select p-adaptive discontinuous Galerkin discretization + Runge-Kutta",
-        R"(This keyword is used to select the polynomial adaptive discontinuous
-        Galerkin spatial discretizaion used in Inciter. Selecting this spatial
-        discretization also selects the Runge-Kutta scheme for time
-        discretization. See Control/InciterHex/Options/Scheme.hpp for other valid
-        options.)"});
 
       keywords.insert({"fv",
         "Select 2nd-order finite volume discretization + Runge-Kutta",
@@ -605,12 +467,6 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
         limiter used for discontinuous Galerkin (DG) P1 spatial discretization
         used in inciter. See Control/InciterHex/Options/Limiter.hpp for other valid
         options.)"});
-
-      keywords.insert({"cweight",
-        "Set value for central linear weight used by WENO, cweight",
-        R"(This keyword is used to set the central linear weight used for the
-        central stencil in the Weighted Essentially Non-Oscillatory (WENO) limiter
-        for discontinuous Galerkin (DG) methods.)", "real"});
 
       keywords.insert({"superbeep1",
         "Select the Superbee limiter for DGP1",
@@ -686,22 +542,6 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
         used in inciter. It is only set up for for multi-species PDEs, and
         not selectable for anything else.)"});
 
-      keywords.insert({"lowspeed_kp",
-        "Select the low-speed coefficient K_p in the AUSM+up flux function",
-        R"(This keyword is used to select the low-speed coefficient K_p in the
-        AUSM+up flux function used for the DG or FV spatial discretization for
-        multi-material hydro, and not used for anything else. The default
-        value is 0, and recommended value for low speed flows (Mach < 0.1) is
-        1.)"});
-
-      keywords.insert({"lowspeed_ku",
-        "Select the low-speed coefficient K_u in the AUSM+up flux function",
-        R"(This keyword is used to select the low-speed coefficient K_u in the
-        AUSM+up flux function used for the DG or FV spatial discretization for
-        multi-material hydro, and not used for anything else. The default
-        value is 1, and recommended value for low speed flows (Mach < 0.1) is
-        1.)"});
-
       keywords.insert({"hll",
         "Select the Harten-Lax-vanLeer (HLL) flux function",
         R"(This keyword is used to select the HLL flux
@@ -730,13 +570,6 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
         equations, governing compressible multi-material hydrodynamics assuming
         velocity equilibrium (single velocity).)", "block-title"});
 
-      keywords.insert({"multispecies",
-        "Start configuration block for the compressible multi-species equations",
-        R"(This keyword is used to introduce the multispecies block,
-        used to specify the configuration for a system of partial differential
-        equations, governing compressible multi-species fluid dynamics.)",
-        "block-title"});
-
       keywords.insert({"nmat",
         "Set number of materials for the multi-material system",
         R"(This keyword is used to specify the number of materials for
@@ -748,11 +581,6 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
         material can occupy in a computational element. The default value is
         1.0e-12. It is used only for multimat, and has no effect for the other
         PDE types.)", "real"});
-
-      keywords.insert({"nspec",
-        "Set number of species for the multi-species system",
-        R"(This keyword is used to specify the number of species for
-        multi-species flow, see also the keyword 'multispecies'.)", "uint"});
 
       keywords.insert({"prelax",
         "Toggle multi-material finite pressure relaxation",
@@ -831,12 +659,6 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
         "Start configuration block for material (eos) properties",
         R"(This keyword is used to introduce a material block, used to
         specify material properties.)", "vector block-title"});
-
-      keywords.insert({"species",
-        "Start configuration block for species (eos) properties",
-        R"(This keyword is used to introduce a species block, used to
-        specify species properties in the multi species solver.)",
-        "vector block-title"});
 
       keywords.insert({"id", "ID",
         R"(This keyword is used to specify an ID, a positive integer. Usage is
@@ -953,29 +775,6 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
         simulation of elastic–plastic solid mechanics using an Eulerian stretch
         tensor approach and HLLD Riemann solver." Journal of Computational
         Physics 257 (2014): 414-441.)", "vector of reals"});
-
-      keywords.insert({"R", "Specific gas constant",
-        R"(This keyword is used to specify the species property, specific gas
-        constant, in units J/kg.K.)", "vector of reals"});
-
-      keywords.insert({"mu_ref", "Reference dynamic viscosity",
-        R"(This keyword is used to specify the species reference viscosity at
-        the reference temperature (temp_ref) for Sutherland's Law in units of 
-        N.s/m^2)", "vector of reals"});
-
-      keywords.insert({"temp_ref", "Reference temperature", 
-        R"(This keyword is used to specify the species reference temperature 
-        for Sutherland's Law in units of K)", "vector of reals"});
-
-      keywords.insert({"C", "Sutherland constant",
-        R"(This keyword is used to specify the species Sutherland constant, 
-        which is an effective temperature in units of K)", "vector of reals"});
-
-      keywords.insert({"Sutherland", "Sutherland's Law boolean",
-        R"(This keyword is used to toggle between using Sutherland's Law and
-        holding viscosity constant. A value of 'true' enables Sutherland's 
-        Law and a value of 'false' enables constant viscosity. Default is 'false'.)",
-        "bool"});
 
       keywords.insert({"stiffenedgas",
         "Select the stiffened gas equation of state",
@@ -1225,7 +1024,8 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
       keywords.insert({"levels",
         "Set the maximum number of refined AMR levels",
         R"(Set the maximum number of refined levels above the base level. For
-        example, levels = 2 permits hierarchy levels 0, 1, and 2.)", "uint"});
+        example, levels = 2 permits hierarchy levels 0, 1, and 2. At most 10
+        refined levels may be configured.)", "uint"});
 
       // -----------------------------------------------------------------------
       // boundary condition options
@@ -1254,16 +1054,6 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
       keywords.insert({"symmetry",
         "List sidesets with symmetry boundary conditions",
         R"(This keyword is used to list (multiple) symmetry BC sidesets.)",
-        "vector of uint(s)"});
-
-      keywords.insert({"inlet",
-        "List sidesets with inlet boundary conditions",
-        R"(This keyword is used to list (multiple) inlet BC sidesets.)",
-        "vector of uint(s)"});
-
-      keywords.insert({"outlet",
-        "List sidesets with outlet boundary conditions",
-        R"(This keyword is used to list (multiple) outlet BC sidesets.)",
         "vector of uint(s)"});
 
       keywords.insert({"farfield",
@@ -1301,12 +1091,6 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
         is expected inside a fn ... end block, specified within the bc_timedep
         block. Multiple such bc_timedep blocks can be specified for different
         time dependent BCs on different groups of side sets.)", "block-title"});
-
-      keywords.insert({"back_pressure",
-        "Start configuration block describing back pressure boundary conditions",
-        R"(This keyword is used to introduce a back pressure BC block. This
-        block requires a 'sideset' vector and 'pressure' to be specified within
-        it.)", "block-title"});
 
       keywords.insert({"bc_xlo",
         "Set boundary condition type on the domain's low-x face",
@@ -1356,30 +1140,6 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
         "vector of 3 reals"});
 
       // -----------------------------------------------------------------------
-      // Rigid-body motion solver
-      // -----------------------------------------------------------------------
-
-      keywords.insert({"rigid_body_motion", "Specify a rigid body motion block",
-        R"(This keyword is used to specify a rigid body motion block, to move an
-        overset mesh as a rigid body. Number of degrees of freedom and the
-        symmetry plane (if any) are specified within this block.)",
-        "block-title"});
-
-      keywords.insert({"rigid_body_dof",
-        "Number of rigid body degrees of freedom", R"(This keyword is used to
-        specify the number of degrees of freedom the rigid body has. Valid
-        options are 3 and 6. 3 DOFs indicate translation in two dimensions and
-        rotation about symmetry plane axis; 6 DOFs indication translation in
-        three dimensions and rotation about three axes. If 3 DOFs is specified,
-        symmetry plane is required; if 6 DOFs is specified symmetry plane is not
-        used.)", "uint"});
-
-      keywords.insert({"symmetry_plane", "Symmetry plane for rigid body motion",
-        R"(This keyword is used to specify the symmetry plane for a 3 DOF rigid
-        body motion solver, given as a vector normal to the plane)",
-        "vector of 3 reals"});
-
-      // -----------------------------------------------------------------------
       // IC object
       // -----------------------------------------------------------------------
 
@@ -1400,10 +1160,6 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
       keywords.insert({"wall_temperature", "Specify wall temperature",
         R"(This keyword is used to configure wall temperature, used for
         isothermal boundary conditions.)" , "real"});
-
-      keywords.insert({"mass_fractions", "Specify species mass fractions",
-        R"(This keyword is used to configure species mass fractions, used for,
-        e.g., boundary or initial conditions.)" , "vector of reals"});
 
       keywords.insert({"box",
         "Introduce a box block used to assign initial conditions",
@@ -1429,8 +1185,7 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
 
       keywords.insert({"mass", "Specify mass",
         R"(This keyword is used to configure the mass within a box/meshblock,
-        or mass of the rigid body which is conformally meshed using the overset
-        mesh.)", "real"});
+        used for initial conditions.)", "real"});
 
       keywords.insert({"energy", "Specify energy per unit mass",
         R"(This keyword is used to configure energy per unit mass, used for, e.g.,
@@ -1518,7 +1273,7 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
         'front_width', 'front_speed')"});
 
       // -----------------------------------------------------------------------
-      // Overset mesh object
+      // Structured mesh object
       // -----------------------------------------------------------------------
 
       keywords.insert({"mesh",
@@ -1526,42 +1281,18 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
         R"(This keyword is used to introduce a mesh block, used to
         assign and configure a mesh to a solver.)", "vector block-title"});
 
-      keywords.insert({"filename", "Set filename",
-        R"(Set filename, e.g., mesh filename for solver coupling.)", "string"});
-
-      keywords.insert({"location", "Configure location of mesh",
-        R"(Configure location of a mesh relative to its local coordinate
-        system. Requires specification of three distances which are used to
-        relocate the mesh.)", "vector of 3 reals"});
-
-      keywords.insert({"moment_of_inertia", "Moment of inertia of rigid body",
-        R"(Moment of inertia of rigid body for rotational motion)",
-        "3-by-3 vector of vector of reals"});
-
-      keywords.insert({"center_of_mass", "Center of mass of rigid body",
-        R"(Center of mass of rigid body used to compute force for translational
-        motion)", "vector of 3 reals"});
-
-      keywords.insert({"body_force", "Body force applied to rigid body",
-        R"(Vector representing the force per unit mass applied to a body)",
-        "vector of 3 reals"});
-
       keywords.insert({"extents",
         "Set physical extents of a structured/Cartesian box domain",
-        R"(This keyword is used, in place of 'filename', to specify the
-        physical extents of a structured/Cartesian box domain (as used by
-        inciterhex, which builds its domain natively via AMReX instead of
-        reading a mesh file). Requires 6 values: xlo, xhi, ylo, yhi, zlo,
-        zhi. Required whenever 'filename' is not specified.)",
+        R"(This keyword specifies the physical extents of the
+        structured/Cartesian box domain built natively by inciterhex.
+        Requires 6 values: xlo, xhi, ylo, yhi, zlo, zhi.)",
         "vector of 6 reals"});
 
       keywords.insert({"ncells",
         "Set cell counts of a structured/Cartesian box domain",
-        R"(This keyword is used, in place of 'filename', to specify the
-        number of cells along each axis of a structured/Cartesian box
-        domain (as used by inciterhex, which builds its domain natively via
-        AMReX instead of reading a mesh file). Requires 3 values: nx, ny,
-        nz. Required whenever 'filename' is not specified.)",
+        R"(This keyword specifies the number of cells along each axis of the
+        structured/Cartesian box domain built natively by inciterhex.
+        Requires 3 values: nx, ny, nz.)",
         "vector of 3 uints"});
 
       // -----------------------------------------------------------------------
