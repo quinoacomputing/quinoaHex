@@ -42,8 +42,11 @@ class PhysicsTerm {
     //! Move assignment
     PhysicsTerm& operator=( PhysicsTerm&& ) noexcept = default;
 
-    //! Add this physics term's source contribution to src
-    void physSrc( amrex::MultiFab& src ) const { self->physSrc( src ); }
+    //! Add this physics term's source contribution at time t
+    void physSrc( tk::real t,
+                  amrex::iMultiFab& srcFlag,
+                  amrex::MultiFab& src ) const
+    { self->physSrc( t, srcFlag, src ); }
 
     //! Compute this physics term's allowable time step size restriction
     tk::real dtRestriction( const inciter::ctr::InputDeck& inputdeck,
@@ -56,7 +59,9 @@ class PhysicsTerm {
     struct Concept {
       Concept() = default;
       virtual ~Concept() = default;
-      virtual void physSrc( amrex::MultiFab& src ) const = 0;
+      virtual void physSrc( tk::real t,
+                            amrex::iMultiFab& srcFlag,
+                            amrex::MultiFab& src ) const = 0;
       virtual tk::real dtRestriction(
         const inciter::ctr::InputDeck& inputdeck,
         const amrex::iMultiFab& srcFlag ) const = 0;
@@ -67,8 +72,10 @@ class PhysicsTerm {
     template< class T >
     struct Model : Concept {
       explicit Model( T x ) : data( std::move(x) ) {}
-      void physSrc( amrex::MultiFab& src ) const override
-      { data.physSrc( src ); }
+      void physSrc( tk::real t,
+                    amrex::iMultiFab& srcFlag,
+                    amrex::MultiFab& src ) const override
+      { data.physSrc( t, srcFlag, src ); }
       tk::real dtRestriction( const inciter::ctr::InputDeck& inputdeck,
                                const amrex::iMultiFab& srcFlag )
         const override

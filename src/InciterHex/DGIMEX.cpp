@@ -30,14 +30,23 @@ DGIMEX::setup( const amrex::BoxArray& ba,
 {
   const auto ncomp = static_cast<int>(m_pde.ncomp());
 
+  m_pde.setup( ba, dm );
+
   // Allocations
   m_u = amrex::MultiFab( ba, dm, ncomp, /* nghost = */ 1 );
   m_p = amrex::MultiFab( ba, dm, static_cast<int>(m_pde.nprim()),
                          /* nghost = */ 1 );
   m_un = amrex::MultiFab( ba, dm, ncomp, /* nghost = */ 1 );
   m_rhs = amrex::MultiFab( ba, dm, ncomp, /* nghost = */ 1 );
-  m_riemannDeriv = amrex::MultiFab( ba, dm,
-    static_cast<int>(m_pde.riemannDerivNComp()), /* nghost = */ 1 );
+  for (int dir=0; dir<AMREX_SPACEDIM; ++dir) {
+    const auto d = static_cast<std::size_t>(dir);
+    const auto faceBoxes =
+      amrex::convert( ba, amrex::IntVect::TheDimensionVector(dir) );
+    m_faceFlux[d] = amrex::MultiFab(
+      faceBoxes, dm, ncomp, /* nghost = */ 0 );
+    m_faceRiemann[d] = amrex::MultiFab( faceBoxes, dm,
+      static_cast<int>(m_pde.riemannFaceNComp()), /* nghost = */ 0 );
+  }
   m_srcFlag = amrex::iMultiFab( ba, dm, /* ncomp = */ 1, /* nghost = */ 0 );
 
   // Initialization
@@ -73,50 +82,69 @@ DGIMEX::prolongation() const
 }
 
 void
-DGIMEX::step( tk::real t, tk::real dt )
+DGIMEX::beginStep()
 // *****************************************************************************
-// Advance the solution by one time step using SSP-RK3
-//! \param[in] t Physical time at the start of the step
-//! \param[in] dt Time step size
-//! \details Explicit 3-stage SSP-RK3 (Shu-Osher), the same scheme as
-//!   Inciter's DG::solve() (src/Inciter/DG.cpp). Cell volume (m_voln) is
-//!   snapshotted once, at stage 0, since AMR is assumed to regrid only at
-//!   step boundaries, not between the 3 stages within a step -- so, unlike
-//!   DG::solve(), no separate per-stage volume register is needed.
+// Save the solution at the start of a Runge-Kutta step
 // *****************************************************************************
 {
+  amrex::MultiFab::Copy( m_un, m_u, 0, 0, m_u.nComp(), /* nghost = */ 1 );
+}
+
+tk::real
+DGIMEX::stageTime( std::size_t stage, tk::real t, tk::real dt ) const
+// *****************************************************************************
+// Compute the physical time of a Runge-Kutta stage
+//! \param[in] stage Runge-Kutta stage index
+//! \param[in] t Physical time at the start of the step
+//! \param[in] dt Time step size
+//! \return Physical stage time
+// *****************************************************************************
+{
+  Assert( stage < m_nstage, "Runge-Kutta stage index out of bounds" );
+  if (stage == 1) return t + dt;
+  if (stage == 2) return t + 0.5*dt;
+  return t;
+}
+
+void
+DGIMEX::computeStage( [[maybe_unused]] tk::real t )
+// *****************************************************************************
+// Compute face-centered data for a Runge-Kutta stage
+//! \param[in] t Physical stage time
+// *****************************************************************************
+{
+  // Compute fluxes and Riemann data
+  m_pde.computeFaceFluxes(
+    m_u, m_p, m_geom, m_bcrec, m_faceFlux, m_faceRiemann );
+}
+
+void
+DGIMEX::assembleStage( tk::real t )
+// *****************************************************************************
+// Assemble the right hand side for one Runge-Kutta stage
+//! \param[in] t Physical stage time
+// *****************************************************************************
+{
+  m_pde.rhs(
+    t, m_u, m_p, m_geom, m_faceFlux, m_faceRiemann, m_srcFlag, m_rhs );
+}
+
+void
+DGIMEX::updateStage( std::size_t stage, [[maybe_unused]] tk::real t,
+                      tk::real dt )
+// *****************************************************************************
+// Apply one SSP-RK3 stage update after coarse–fine synchronization
+//! \param[in] stage Runge-Kutta stage index
+//! \param[in] t Physical stage time
+//! \param[in] dt Time step size
+// *****************************************************************************
+{
+  Assert( stage < m_nstage, "Runge-Kutta stage index out of bounds" );
   const auto ncomp = static_cast<int>(m_pde.ncomp());
 
-  // RK-stages
-  for (std::size_t s=0; s<m_nstage; ++s) {
-    // Initialize Un before first RK-stage
-    if (s == 0)
-      amrex::MultiFab::Copy( m_un, m_u, 0, 0, ncomp, /* nghost = */ 1 );
-
-    // Set physical time at each stage
-    tk::real stagetime = t;
-    if (s == 1) stagetime = t + dt;
-    else if (s == 2) stagetime = t + 0.5*dt;
-
-    // Compute RHS and riemann-derivatives
-    m_pde.rhs( stagetime, m_u, m_p, m_geom, m_bcrec, m_rhs,
-      m_riemannDeriv );
-    // Collect contributions across box-boundaries
-    m_rhs.SumBoundary( 0, ncomp, m_geom.periodicity() );
-    m_riemannDeriv.SumBoundary( 0, m_riemannDeriv.nComp(),
-      m_geom.periodicity() );
-    // Compute non-conservative product integrals
-    m_pde.nonConservativeInt(
-      m_u, m_p, m_riemannDeriv, m_geom, m_rhs );
-
-    // RK-stage update
-    // m_u = rkcoef[0][s]*m_un + rkcoef[1][s]*(m_u + dt*m_rhs)
-    amrex::MultiFab::Saxpy( m_u, dt/m_voln, m_rhs, 0, 0, ncomp,
-      /* nghost = */ 0 );
-    amrex::MultiFab::LinComb( m_u, rkcoef[0][s], m_un, 0, rkcoef[1][s], m_u, 0,
-      0, ncomp, /* nghost = */ 0 );
-
-    // Update solution boundaries and primitive variables
-    updateBndryAndPrimitives();
-  }
+  amrex::MultiFab::Saxpy( m_u, dt/m_voln, m_rhs, 0, 0, ncomp,
+    /* nghost = */ 0 );
+  amrex::MultiFab::LinComb(
+    m_u, rkcoef[0][stage], m_un, 0, rkcoef[1][stage], m_u, 0,
+    0, ncomp, /* nghost = */ 0 );
 }

@@ -509,7 +509,7 @@ TransporterHex::bcType( const std::string& bc )
 {
   if (bc == "dirichlet") return amrex::BCType::ext_dir;
   else if (bc == "symmetry") return amrex::BCType::reflect_even;
-  else if (bc == "outflow") return amrex::BCType::foextrap;
+  else if (bc == "extrapolate") return amrex::BCType::foextrap;
   else if (bc == "periodic") return amrex::BCType::int_dir;
   else Throw( "Unknown boundary condition type: '" + bc + "'" );
 }

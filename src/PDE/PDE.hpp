@@ -14,6 +14,7 @@
 #define PDE_h
 
 #include <cstddef>
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -22,6 +23,8 @@
 #include "NoWarning/AMReX_iMultiFab.hpp"
 #include "NoWarning/AMReX_Geometry.hpp"
 #include "NoWarning/AMReX_BCRec.hpp"
+#include "NoWarning/AMReX_BoxArray.hpp"
+#include "NoWarning/AMReX_DistributionMapping.hpp"
 #include "Types.hpp"
 #include "InciterHex/Options/PDE.hpp"
 #include "InciterHex/Options/Problem.hpp"
@@ -60,31 +63,37 @@ class PDE {
     void initialize( amrex::MultiFab& u, const amrex::Geometry& geom ) const
     { self->initialize( u, geom ); }
 
+    //! Allocate PDE storage for a level's grid layout
+    void setup( const amrex::BoxArray& ba, const amrex::DistributionMapping& dm )
+    { self->setup( ba, dm ); }
+
     //! Number of scalar components in this PDE system
     std::size_t ncomp() const { return self->ncomp(); }
 
     //! Number of primitive quantities required for this PDE system
     std::size_t nprim() const { return self->nprim(); }
 
-    //! Number of components in the Riemann-derivative buffer
-    std::size_t riemannDerivNComp() const
-    { return self->riemannDerivNComp(); }
+    //! Number of components in the face-centered Riemann data
+    std::size_t riemannFaceNComp() const
+    { return self->riemannFaceNComp(); }
+
+    //! Compute conservative fluxes and Riemann data on cell faces
+    void computeFaceFluxes(
+      const amrex::MultiFab& u, const amrex::MultiFab& p,
+      const amrex::Geometry& geom,
+      const amrex::Vector< amrex::BCRec >& bcrec,
+      std::array< amrex::MultiFab, AMREX_SPACEDIM >& flux,
+      std::array< amrex::MultiFab, AMREX_SPACEDIM >& riemann ) const
+    { self->computeFaceFluxes( u, p, geom, bcrec, flux, riemann ); }
 
     //! Compute the right hand side
     void rhs( tk::real t, const amrex::MultiFab& u, const amrex::MultiFab& p,
               const amrex::Geometry& geom,
-              const amrex::Vector< amrex::BCRec >& bcrec,
-              amrex::MultiFab& rhs,
-              amrex::MultiFab& riemannDeriv ) const
-    { self->rhs( t, u, p, geom, bcrec, rhs, riemannDeriv ); }
-
-    //! Add the non-conservative integral to the right hand side
-    void nonConservativeInt( const amrex::MultiFab& u,
-                             const amrex::MultiFab& p,
-                             const amrex::MultiFab& riemannDeriv,
-                             const amrex::Geometry& geom,
-                             amrex::MultiFab& rhs ) const
-    { self->nonConservativeInt( u, p, riemannDeriv, geom, rhs ); }
+              const std::array< amrex::MultiFab, AMREX_SPACEDIM >& flux,
+              const std::array< amrex::MultiFab, AMREX_SPACEDIM >& riemann,
+              amrex::iMultiFab& srcFlag,
+              amrex::MultiFab& rhs ) const
+    { self->rhs( t, u, p, geom, flux, riemann, srcFlag, rhs ); }
 
     //! Update primitive quantities from the solution state
     void updatePrimitives( const amrex::MultiFab& u, amrex::MultiFab& p ) const
@@ -107,21 +116,26 @@ class PDE {
       virtual ~Concept() = default;
       virtual void initialize( amrex::MultiFab& u,
                                const amrex::Geometry& geom ) const = 0;
+      virtual void setup( const amrex::BoxArray& ba,
+                          const amrex::DistributionMapping& dm ) = 0;
       virtual std::size_t ncomp() const = 0;
       virtual std::size_t nprim() const = 0;
-      virtual std::size_t riemannDerivNComp() const = 0;
+      virtual std::size_t riemannFaceNComp() const = 0;
+      virtual void computeFaceFluxes(
+        const amrex::MultiFab& u, const amrex::MultiFab& p,
+        const amrex::Geometry& geom,
+        const amrex::Vector< amrex::BCRec >& bcrec,
+        std::array< amrex::MultiFab, AMREX_SPACEDIM >& flux,
+        std::array< amrex::MultiFab, AMREX_SPACEDIM >& riemann ) const = 0;
       virtual void rhs( tk::real t, const amrex::MultiFab& u,
                          const amrex::MultiFab& p,
                          const amrex::Geometry& geom,
-                         const amrex::Vector< amrex::BCRec >& bcrec,
-                         amrex::MultiFab& rhs,
-                         amrex::MultiFab& riemannDeriv ) const = 0;
-      virtual void nonConservativeInt(
-        const amrex::MultiFab& u,
-        const amrex::MultiFab& p,
-        const amrex::MultiFab& riemannDeriv,
-        const amrex::Geometry& geom,
-        amrex::MultiFab& rhs ) const = 0;
+                         const std::array< amrex::MultiFab,
+                           AMREX_SPACEDIM >& flux,
+                         const std::array< amrex::MultiFab,
+                           AMREX_SPACEDIM >& riemann,
+                         amrex::iMultiFab& srcFlag,
+                         amrex::MultiFab& rhs ) const = 0;
       virtual void updatePrimitives( const amrex::MultiFab& u,
                                       amrex::MultiFab& p ) const = 0;
       virtual tk::real dt( const amrex::Geometry& geom,
@@ -139,23 +153,29 @@ class PDE {
       void initialize( amrex::MultiFab& u,
                        const amrex::Geometry& geom ) const override
       { data.initialize( u, geom ); }
+      void setup( const amrex::BoxArray& ba,
+                  const amrex::DistributionMapping& dm ) override
+      { data.setup( ba, dm ); }
       std::size_t ncomp() const override { return data.ncomp(); }
       std::size_t nprim() const override { return data.nprim(); }
-      std::size_t riemannDerivNComp() const override
-      { return data.riemannDerivNComp(); }
+      std::size_t riemannFaceNComp() const override
+      { return data.riemannFaceNComp(); }
+      void computeFaceFluxes(
+        const amrex::MultiFab& u, const amrex::MultiFab& p,
+        const amrex::Geometry& geom,
+        const amrex::Vector< amrex::BCRec >& bcrec,
+        std::array< amrex::MultiFab, AMREX_SPACEDIM >& flux,
+        std::array< amrex::MultiFab, AMREX_SPACEDIM >& riemann ) const override
+      { data.computeFaceFluxes( u, p, geom, bcrec, flux, riemann ); }
       void rhs( tk::real t, const amrex::MultiFab& u, const amrex::MultiFab& p,
                 const amrex::Geometry& geom,
-                const amrex::Vector< amrex::BCRec >& bcrec,
-                amrex::MultiFab& rhs,
-                amrex::MultiFab& riemannDeriv ) const override
-      { data.rhs( t, u, p, geom, bcrec, rhs, riemannDeriv ); }
-      void nonConservativeInt(
-        const amrex::MultiFab& u,
-        const amrex::MultiFab& p,
-        const amrex::MultiFab& riemannDeriv,
-        const amrex::Geometry& geom,
-        amrex::MultiFab& rhs ) const override
-      { data.nonConservativeInt( u, p, riemannDeriv, geom, rhs ); }
+                const std::array< amrex::MultiFab,
+                  AMREX_SPACEDIM >& flux,
+                const std::array< amrex::MultiFab,
+                  AMREX_SPACEDIM >& riemann,
+                amrex::iMultiFab& srcFlag,
+                amrex::MultiFab& rhs ) const override
+      { data.rhs( t, u, p, geom, flux, riemann, srcFlag, rhs ); }
       void updatePrimitives( const amrex::MultiFab& u,
                               amrex::MultiFab& p ) const override
       { data.updatePrimitives( u, p ); }

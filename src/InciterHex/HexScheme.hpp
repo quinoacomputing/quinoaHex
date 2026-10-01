@@ -27,6 +27,7 @@
 #include "NoWarning/AMReX_DistributionMapping.hpp"
 #include "NoWarning/AMReX_Geometry.hpp"
 #include "NoWarning/AMReX_BCRec.hpp"
+#include "NoWarning/AMReX_YAFluxRegister.hpp"
 #include "Types.hpp"
 #include "InciterHex/Options/Scheme.hpp"
 #include "InciterHex/Options/PDE.hpp"
@@ -86,8 +87,36 @@ class HexScheme {
     //! Compute allowable time step size
     tk::real dt() const { return self->dt(); }
 
-    //! Advance the solution by one time step
-    void step( tk::real t, tk::real dt ) { self->step( t, dt ); }
+    //! Number of Runge-Kutta stages
+    std::size_t nstage() const { return self->nstage(); }
+
+    //! Save the solution at the start of a Runge-Kutta step
+    void beginStep() { self->beginStep(); }
+
+    //! Compute the physical time of a Runge-Kutta stage
+    tk::real stageTime( std::size_t stage, tk::real t, tk::real dt ) const
+    { return self->stageTime( stage, t, dt ); }
+
+    //! Compute face-centered data for a Runge-Kutta stage
+    void computeStage( tk::real t ) { self->computeStage(t); }
+
+    //! Assemble the right hand side for a Runge-Kutta stage
+    void assembleStage( tk::real t ) { self->assembleStage(t); }
+
+    //! Apply a Runge-Kutta stage update after synchronization
+    void updateStage( std::size_t stage, tk::real t, tk::real dt )
+    { self->updateStage( stage, t, dt ); }
+
+    //! Apply a coarse–fine flux-register correction to this level's RHS
+    void reflux( amrex::YAFluxRegister& reg ) { self->reflux(reg); }
+
+    //! Const access to one direction's conservative face fluxes
+    const amrex::MultiFab& faceFlux( int dir ) const
+    { return self->faceFlux(dir); }
+
+    //! Access one direction's Riemann face data
+    amrex::MultiFab& faceRiemann( int dir )
+    { return self->faceRiemann(dir); }
 
     //! Update solution boundaries and primitives from the conserved state
     void updateBndryAndPrimitives() { self->updateBndryAndPrimitives(); }
@@ -116,7 +145,17 @@ class HexScheme {
       virtual const amrex::MultiFab& previousSolutionVec() const = 0;
       virtual const amrex::MultiFab& primitiveVec() const = 0;
       virtual tk::real dt() const = 0;
-      virtual void step( tk::real t, tk::real dt ) = 0;
+      virtual std::size_t nstage() const = 0;
+      virtual void beginStep() = 0;
+      virtual tk::real stageTime(
+        std::size_t stage, tk::real t, tk::real dt ) const = 0;
+      virtual void computeStage( tk::real t ) = 0;
+      virtual void assembleStage( tk::real t ) = 0;
+      virtual void updateStage(
+        std::size_t stage, tk::real t, tk::real dt ) = 0;
+      virtual void reflux( amrex::YAFluxRegister& reg ) = 0;
+      virtual const amrex::MultiFab& faceFlux( int dir ) const = 0;
+      virtual amrex::MultiFab& faceRiemann( int dir ) = 0;
       virtual void updateBndryAndPrimitives() = 0;
       virtual amrex::Interpolater* prolongation() const = 0;
       virtual std::vector< std::string > diagnosticNames() const = 0;
@@ -140,7 +179,22 @@ class HexScheme {
       const amrex::MultiFab& primitiveVec() const override
       { return data.primitiveVec(); }
       tk::real dt() const override { return data.dt(); }
-      void step( tk::real t, tk::real dt ) override { data.step( t, dt ); }
+      std::size_t nstage() const override { return data.nstage(); }
+      void beginStep() override { data.beginStep(); }
+      tk::real stageTime(
+        std::size_t stage, tk::real t, tk::real dt ) const override
+      { return data.stageTime( stage, t, dt ); }
+      void computeStage( tk::real t ) override { data.computeStage(t); }
+      void assembleStage( tk::real t ) override { data.assembleStage(t); }
+      void updateStage(
+        std::size_t stage, tk::real t, tk::real dt ) override
+      { data.updateStage( stage, t, dt ); }
+      void reflux( amrex::YAFluxRegister& reg ) override
+      { data.reflux(reg); }
+      const amrex::MultiFab& faceFlux( int dir ) const override
+      { return data.faceFlux(dir); }
+      amrex::MultiFab& faceRiemann( int dir ) override
+      { return data.faceRiemann(dir); }
       void updateBndryAndPrimitives() override
       { data.updateBndryAndPrimitives(); }
       amrex::Interpolater* prolongation() const override

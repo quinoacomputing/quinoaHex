@@ -17,6 +17,7 @@
 #include "NoWarning/AMReX_AmrCore.hpp"
 #include "NoWarning/AMReX_BCRec.hpp"
 #include "NoWarning/AMReX_MultiFab.hpp"
+#include "NoWarning/AMReX_YAFluxRegister.hpp"
 
 #include "HexScheme.hpp"
 #include "InciterHex/InputDeck/InputDeck.hpp"
@@ -35,11 +36,11 @@ class AMRHierarchy : public amrex::AmrCore {
     //! Allocate and initialize the level-zero hierarchy
     void initialize( tk::real time ) { InitFromScratch(time); }
 
-    //! Compute the level-zero allowable time step size
-    tk::real dt() const { return scheme(0).dt(); }
+    //! Compute the hierarchy-wide allowable time step size
+    tk::real dt() const;
 
-    //! Advance the level-zero solution by one time step
-    void step( tk::real time, tk::real dt ) { scheme(0).step(time,dt); }
+    //! Advance all active levels by one synchronized time step
+    void step( tk::real time, tk::real dt );
 
     //! Adapt the hierarchy at a completed-step boundary when scheduled
     bool adapt( uint64_t it, tk::real time );
@@ -92,6 +93,8 @@ class AMRHierarchy : public amrex::AmrCore {
     const inciter::ctr::SchemeType m_schemeType;
     //! Same discretization scheme type and independent state on each level
     amrex::Vector< std::optional< HexScheme > > m_scheme;
+    //! Conservative coarse–fine flux registers, indexed by fine level
+    amrex::Vector< std::optional< amrex::YAFluxRegister > > m_fluxRegister;
 
     //! Construct the hierarchy-selected scheme and allocate one level's state
     HexScheme createScheme( int lev, const amrex::BoxArray& ba,
@@ -105,6 +108,16 @@ class AMRHierarchy : public amrex::AmrCore {
 
     //! Average fine conserved states onto covered coarse cells
     void averageDown();
+
+    //! Average fine-face Riemann data onto covered coarse faces
+    void averageDownRiemann();
+
+    //! Add one level's conservative face fluxes to an interface register
+    void accumulateFluxRegister( int lev, amrex::YAFluxRegister& reg,
+                                 bool fine, tk::real coarseCellVolume ) const;
+
+    //! Define the conservative flux register for a fine/coarse level pair
+    void defineFluxRegister( int fineLevel );
 
     //! \brief Boundary condition records repeated for every state component as
     //!   required for AMReX's fill APIs

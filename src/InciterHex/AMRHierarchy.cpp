@@ -12,6 +12,8 @@
   #pragma clang diagnostic ignored "-Wcast-align"
 #endif
 
+#include <algorithm>
+
 #include "AMRHierarchy.hpp"
 #include "NoWarning/AMReX_FillPatchUtil.hpp"
 #include "NoWarning/AMReX_MultiFabUtil.hpp"
@@ -51,7 +53,8 @@ AMRHierarchy::AMRHierarchy(
   m_inputdeck( inputdeck ),
   m_bcrec( bcrec ),
   m_schemeType( inputdeck.get< tag::scheme >() ),
-  m_scheme( static_cast<std::size_t>(maxLevel()+1) )
+  m_scheme( static_cast<std::size_t>(maxLevel()+1) ),
+  m_fluxRegister( static_cast<std::size_t>(maxLevel()+1) )
 // *****************************************************************************
 // Constructor
 //! \param[in] level0Geom Geometry of the base AMR level
@@ -59,6 +62,73 @@ AMRHierarchy::AMRHierarchy(
 //! \param[in] inputdeck Parsed input deck
 // *****************************************************************************
 {}
+
+tk::real
+AMRHierarchy::dt() const
+// *****************************************************************************
+// Compute the hierarchy-wide allowable time step size
+//! \return Minimum allowable time step over all active levels
+// *****************************************************************************
+{
+  auto mindt = scheme(0).dt();
+  for (int lev=1; lev<=finestLevel(); ++lev)
+    mindt = std::min( mindt, scheme(lev).dt() );
+  return mindt;
+}
+
+void
+AMRHierarchy::step( tk::real time, tk::real dt )
+// *****************************************************************************
+// Advance all active levels by one synchronized time step
+//! \param[in] time Physical time at the start of the step
+//! \param[in] dt Time step size shared by all active levels
+// *****************************************************************************
+{
+  const auto nstage = scheme(0).nstage();
+  for (int lev=0; lev<=finestLevel(); ++lev) {
+    Assert( scheme(lev).nstage() == nstage,
+      "All AMR levels must use the same Runge-Kutta scheme" );
+    scheme(lev).beginStep();
+  }
+
+  // RK-stages
+  for (std::size_t stage=0; stage<nstage; ++stage) {
+    // Set physical time at each stage
+    const auto stageTime = scheme(0).stageTime( stage, time, dt );
+
+    // Update solution boundaries/patches and primitive variables
+    for (int lev=0; lev<=finestLevel(); ++lev)
+      fillPatch( lev, stageTime );
+
+    // Compute stage face-data
+    for (int lev=0; lev<=finestLevel(); ++lev)
+      scheme(lev).computeStage( stageTime );
+    averageDownRiemann();
+
+    // Compute full RHS for stage
+    for (int lev=0; lev<=finestLevel(); ++lev)
+      scheme(lev).assembleStage( stageTime );
+
+    // Accumulate only coarse-fine interface fluxes, then apply the
+    // conservative mismatch to the coarse-level right hand side.
+    for (int lev=1; lev<=finestLevel(); ++lev) {
+      auto& reg = *m_fluxRegister[static_cast<std::size_t>(lev)];
+      reg.reset();
+      const auto* dx = Geom(lev-1).CellSize();
+      const auto cellVolume = dx[0] * dx[1] * dx[2];
+      accumulateFluxRegister( lev-1, reg, false, cellVolume );
+      accumulateFluxRegister( lev, reg, true, cellVolume );
+      scheme(lev-1).reflux( reg );
+    }
+
+    for (int lev=0; lev<=finestLevel(); ++lev)
+      scheme(lev).updateStage( stage, stageTime, dt );
+  }
+
+  averageDown();
+  for (int lev=0; lev<=finestLevel(); ++lev)
+    fillPatch( lev, time+dt );
+}
 
 inciterhex::HexScheme
 AMRHierarchy::createScheme(
@@ -142,6 +212,7 @@ AMRHierarchy::MakeNewLevelFromCoarse(
 {
   auto& s = m_scheme[static_cast<std::size_t>(lev)];
   s.emplace( createScheme(lev,ba,dm) );
+  if (lev > 0) defineFluxRegister( lev );
   interpolateFromCoarse( lev, time );
 }
 
@@ -182,6 +253,7 @@ AMRHierarchy::RemakeLevel(
 
   // Replace old level with replacement
   m_scheme[static_cast<std::size_t>(lev)] = std::move(replacement);
+  if (lev > 0) defineFluxRegister( lev );
 }
 
 void
@@ -192,6 +264,7 @@ AMRHierarchy::ClearLevel( int lev )
 // *****************************************************************************
 {
   m_scheme[static_cast<std::size_t>(lev)].reset();
+  if (lev > 0) m_fluxRegister[static_cast<std::size_t>(lev)].reset();
 }
 
 void
@@ -277,6 +350,68 @@ AMRHierarchy::averageDown()
     auto& coarse = scheme(lev-1).solutionVec();
     amrex::average_down( fine, coarse, 0, fine.nComp(), refRatio(lev-1) );
   }
+}
+
+void
+AMRHierarchy::averageDownRiemann()
+// *****************************************************************************
+// Average fine-face Riemann data onto covered coarse faces
+// *****************************************************************************
+{
+  for (int lev=finestLevel(); lev>0; --lev) {
+    for (int dir=0; dir<AMREX_SPACEDIM; ++dir)
+      amrex::average_down_faces(
+        scheme(lev).faceRiemann(dir), scheme(lev-1).faceRiemann(dir),
+        refRatio(lev-1), Geom(lev-1) );
+  }
+}
+
+void
+AMRHierarchy::accumulateFluxRegister(
+  int lev,
+  amrex::YAFluxRegister& reg,
+  bool fine,
+  tk::real coarseCellVolume ) const
+// *****************************************************************************
+// Add one level's conservative face fluxes to a coarse-fine flux register
+//! \param[in] lev AMR level supplying face fluxes
+//! \param[in,out] reg Flux register associated with this level pair
+//! \param[in] fine Whether lev is the fine side of the register
+//! \param[in] coarseCellVolume Volume of one cell on the coarse level
+//! \details This function stores the coarse–fine interface mismatch in the
+//!   flux register to be used by Scheme::reflux() to actually correct the
+//!   coarse level’s fluxes at the coarse-fine faces
+// *****************************************************************************
+{
+  const auto& levelScheme = scheme(lev);
+  const auto* dx = Geom(lev).CellSize();
+  for (amrex::MFIter mfi(levelScheme.solutionVec()); mfi.isValid(); ++mfi) {
+    std::array< const amrex::FArrayBox*, AMREX_SPACEDIM > flux{};
+    for (int dir=0; dir<AMREX_SPACEDIM; ++dir)
+      flux[static_cast<std::size_t>(dir)] = &levelScheme.faceFlux(dir)[mfi];
+    if (fine)
+      reg.FineAdd( mfi, flux, dx, coarseCellVolume, amrex::RunOn::Host );
+    else
+      reg.CrseAdd( mfi, flux, dx, coarseCellVolume, amrex::RunOn::Host );
+  }
+}
+
+void
+AMRHierarchy::defineFluxRegister( int fineLevel )
+// *****************************************************************************
+// Define the interface-only conservative flux register for a level pair
+//! \param[in] fineLevel Fine level of the coarse-fine pair
+// *****************************************************************************
+{
+  Assert( fineLevel > 0, "Flux register requires a fine level" );
+  auto& reg = m_fluxRegister[static_cast<std::size_t>(fineLevel)];
+  reg.emplace(
+    scheme(fineLevel).solutionVec().boxArray(),
+    scheme(fineLevel-1).solutionVec().boxArray(),
+    scheme(fineLevel).solutionVec().DistributionMap(),
+    scheme(fineLevel-1).solutionVec().DistributionMap(),
+    Geom(fineLevel), Geom(fineLevel-1), refRatio(fineLevel-1),
+    fineLevel, scheme(fineLevel).solutionVec().nComp() );
 }
 
 inciterhex::HexScheme&

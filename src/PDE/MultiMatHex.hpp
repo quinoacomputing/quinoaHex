@@ -27,6 +27,8 @@
 #include "NoWarning/AMReX_iMultiFab.hpp"
 #include "NoWarning/AMReX_Geometry.hpp"
 #include "NoWarning/AMReX_BCRec.hpp"
+#include "NoWarning/AMReX_BoxArray.hpp"
+#include "NoWarning/AMReX_DistributionMapping.hpp"
 #include "NoWarning/AMReX_Array.hpp"
 #include "PhysicsTerm.hpp"
 #include "Types.hpp"
@@ -81,6 +83,9 @@ class MultiMatHex {
       return nmat+3;
     }
 
+    //! Number of pressure and normal-velocity values stored on each face
+    std::size_t riemannFaceNComp() const { return m_nmat + 1; }
+
     //! Build the per-material EOS block from the input deck
     //! \return Vector of constructed EOS objects, one per material
     std::vector< inciter::EOS > makeMatBlk() const
@@ -95,6 +100,19 @@ class MultiMatHex {
                                k );
       }
       return mat_blk;
+    }
+
+    //! Allocate reusable scratch storage for a level's grid layout
+    //! \param[in] ba Domain decomposition into boxes
+    //! \param[in] dm Box-to-rank distribution
+    //! \details Called once when a scheme is set up for an AMR level. The
+    //!   Riemann-derivative scratch is reused and reset by every rhs() call.
+    void setup(
+      const amrex::BoxArray& ba,
+      const amrex::DistributionMapping& dm )
+    {
+      m_riemannDeriv = amrex::MultiFab(
+        ba, dm, static_cast<int>(riemannFaceNComp()), /* nghost = */ 0 );
     }
 
     //! Set initial conditions in the solution vector
@@ -154,201 +172,156 @@ class MultiMatHex {
     //! Add a physics term's contribution to this PDE
     void addPhysics( PhysicsTerm p ) { m_physics.push_back( std::move(p) ); }
 
-    //! \brief Number of components in the per-cell riemannDeriv buffer
-    //! \details Matches real quinoa's sizing (DGMultiMat.hpp): per-material
-    //!   pressure/velocity derivative terms, ndof, and solid-material
-    //!   deformation-gradient-related terms (zero here until solids are
-    //!   supported).
-    std::size_t riemannDerivNComp() const { return 3*m_nmat + 1; }
-
-    //! Interior-face surface integral
-    //! \param[in] u Solution vector
-    //! \param[in] p Primitive variable vector
-    //! \param[in] geom Domain geometry, used for cell size
-    //! \param[in,out] rhs Right hand side to accumulate into
-    //! \param[in,out] riemannDeriv Per-cell derivative buffer to accumulate
-    //!   into, consumed later by nonConservativeInt()
-    //! \details Accumulate flux contributions across all internal cell faces
-    //!   into rhs. This loop visits each interior face exactly once by
-    //!   looping cells and sweeping only the 3 positive directions
-    //!   (+x,+y,+z), pairing cell (i,j,k) with its +1 neighbor along that
-    //!   direction.
-    void surfInt( const amrex::MultiFab& u,
-                  const amrex::MultiFab& p,
-                  const amrex::Geometry& geom,
-                  amrex::MultiFab& rhs,
-                  amrex::MultiFab& riemannDeriv ) const
+    //! Compute conservative fluxes and Riemann data on cell faces
+    //! \param[in] u Conserved solution state
+    //! \param[in] p Primitive solution state
+    //! \param[in] geom Domain geometry
+    //! \param[in] bcrec Per-direction low/high boundary condition types
+    //! \param[in,out] flux Conservative face fluxes to fill
+    //! \param[in,out] riemann Face Riemann data to fill
+    //! \details Evaluates the Riemann problem on every cell face. For interior
+    //!   faces, the left and right states come from their adjacent cells. At
+    //!   a physical boundary, the exterior state is initialized from the
+    //!   adjacent interior state and transformed by the selected boundary
+    //!   condition. Also stores Riemann data needed for non-conservative terms.
+    void computeFaceFluxes(
+      const amrex::MultiFab& u,
+      const amrex::MultiFab& p,
+      const amrex::Geometry& geom,
+      const amrex::Vector< amrex::BCRec >& bcrec,
+      std::array< amrex::MultiFab, AMREX_SPACEDIM >& flux,
+      std::array< amrex::MultiFab, AMREX_SPACEDIM >& riemann ) const
     {
-      const auto* dx = geom.CellSize();
       const auto& domain = geom.Domain();
+      const int ncomp = static_cast<int>(m_ncomp);
+      const int nprim = static_cast<int>(m_nprim);
+      const int nmat = static_cast<int>(m_nmat);
 
-      int ncomp = static_cast<int>(m_ncomp);
-      int nprim = static_cast<int>(m_nprim);
-      int nmat = static_cast<int>(m_nmat);
+      for (int dir=0; dir<AMREX_SPACEDIM; ++dir) {
+        const auto d = static_cast<std::size_t>(dir);
 
-      for (amrex::MFIter mfi(u); mfi.isValid(); ++mfi) {
-        const auto& uarr = u.array(mfi);
-        const auto& parr = p.array(mfi);
-        const auto& rhsarr = rhs.array(mfi);
-        const auto& rdarr = riemannDeriv.array(mfi);
-        const auto& box = mfi.validbox();
+        // Get BC at lo/hi domain faces
+        const auto periodic = geom.isPeriodic(dir);
+        const auto loBoundary = periodic ? BoundaryCondition::extrapolate :
+          boundaryCondition( bcrec[0].lo(dir) );
+        const auto hiBoundary = periodic ? BoundaryCondition::extrapolate :
+          boundaryCondition( bcrec[0].hi(dir) );
 
-        for (int idir=0; idir<3; ++idir) {
-          tk::real volm = dx[0]*dx[1]*dx[2];
-          // Face area orthogonal to idir
-          tk::real area = volm / dx[idir];
-          amrex::GpuArray< tk::real, 3 > fn{{ 0.0, 0.0, 0.0 }};
-          fn[idir] = 1.0;
+        for (amrex::MFIter mfi(flux[d]); mfi.isValid(); ++mfi) {
+          const auto& uarr = u.array(mfi);
+          const auto& parr = p.array(mfi);
+          const auto& farr = flux[d].array(mfi);
+          const auto& rarr = riemann[d].array(mfi);
+          const auto& box = mfi.validbox();
 
           amrex::LoopOnCpu( box, [&] (int i, int j, int k) {
-            // Skip for physical-boundary faces
-            amrex::GpuArray< int, 3 > ijk{{i,j,k}};
-            if (!geom.isPeriodic(idir) && ijk[idir] == domain.bigEnd(idir))
-              return;
+
+            // cell-indices straddling current face
+            amrex::GpuArray< int, 3 > left{{ i, j, k }};
+            amrex::GpuArray< int, 3 > right{{ i, j, k }};
+            --left[dir];
+
+            const bool lo = !periodic && right[dir] == domain.smallEnd(dir);
+            const bool hi = !periodic && left[dir] == domain.bigEnd(dir);
 
             amrex::GpuArray<
               amrex::GpuArray< tk::real, MaxNumComp >, 2 > state;
             amrex::GpuArray< tk::real, MaxNumComp > riemVals;
 
-            // "Left" state: this cell. "Right" state: neighbor at +1
-            // along idir -- valid even at a box/rank boundary since
-            // ghost cells (nghost=1) are already populated via
-            // FillBoundary() before rhs() is called.
-            int ip = i + (idir==0);
-            int jp = j + (idir==1);
-            int kp = k + (idir==2);
-
-            // reconstruct left/right states at the face quadrature point
+            // State at left/right of face
             for (int c=0; c<ncomp; ++c) {
-              state[0][c] = uarr(i,j,k,c);
-              state[1][c] = uarr(ip,jp,kp,c);
+              state[0][c] = lo ? uarr(right[0],right[1],right[2],c) :
+                uarr(left[0],left[1],left[2],c);
+              state[1][c] = hi ? uarr(left[0],left[1],left[2],c) :
+                uarr(right[0],right[1],right[2],c);
             }
             for (int c=0; c<nprim; ++c) {
-              state[0][ncomp+c] = parr(i,j,k,c);
-              state[1][ncomp+c] = parr(ip,jp,kp,c);
+              state[0][ncomp+c] = lo ?
+                parr(right[0],right[1],right[2],c) :
+                parr(left[0],left[1],left[2],c);
+              state[1][ncomp+c] = hi ?
+                parr(left[0],left[1],left[2],c) :
+                parr(right[0],right[1],right[2],c);
             }
 
-            const auto flux = HLLCMultiMat::flux(
+            // Apply BCs
+            if (lo) applyBoundaryCondition(
+              loBoundary, state[0], nmat, ncomp, dir );
+            if (hi) applyBoundaryCondition(
+              hiBoundary, state[1], nmat, ncomp, dir );
+
+            // Solve Riemann problem/numerical flux
+            amrex::GpuArray< tk::real, 3 > fn{{ 0.0, 0.0, 0.0 }};
+            fn[dir] = 1.0;
+            const auto faceFlux = HLLCMultiMat::flux(
               nmat, ncomp, nprim, m_mat_blk, fn, state, riemVals );
 
-            // Contribute to RHS
-            for (int c=0; c<ncomp; ++c) {
-              rhsarr(i,j,k,c)    -= area*flux[c];
-              rhsarr(ip,jp,kp,c) += area*flux[c];
-            }
-
-            // Accumulate riemannDeriv
-            // material pressures
-            for (int m=0; m<nmat; ++m) {
-              int c = m*3+idir;
-              rdarr(i,j,k,c)    += area*riemVals[m] / volm;
-              rdarr(ip,jp,kp,c) -= area*riemVals[m] / volm;
-            }
-            // Riemann velocity
-            rdarr(i,j,k,3*nmat)    += area*riemVals[nmat] / volm;
-            rdarr(ip,jp,kp,3*nmat) -= area*riemVals[nmat] / volm;
+            // Store flux and Riemann data
+            for (int c=0; c<ncomp; ++c) farr(i,j,k,c) = faceFlux[c];
+            for (int m=0; m<=nmat; ++m) rarr(i,j,k,m) = riemVals[m];
           } );
         }
       }
     }
 
-    //! Physical-boundary-face surface integral
-    //! \param[in] u Solution state
-    //! \param[in] p Primitive variable vector
-    //! \param[in] geom Domain geometry, used for cell size and periodicity
-    //! \param[in] bcrec Per-direction low/high boundary condition types
-    //! \param[in,out] rhs Right hand side to accumulate into
-    //! \param[in,out] riemannDeriv Per-cell derivative buffer to accumulate
-    //!   into, consumed later by nonConservativeInt()
-    //! \details Accumulate physical-boundary contributions to RHS. Restricted
-    //!   to the 6 physical domain boundary faces (two per direction).
-    //!   periodic sides are skipped entirely since they are already handled by
-    //!   FillBoundary() inside surfInt(), avoiding double-counting. The ghost
-    //!   state on a physical boundary comes from BC-specific implementation
-    //!   (bcrec), not from FillBoundary().
-    void bndSurfInt( const amrex::MultiFab& u,
-                     const amrex::MultiFab& p,
-                     const amrex::Geometry& geom,
-                     const amrex::Vector< amrex::BCRec >& bcrec,
-                     amrex::MultiFab& rhs,
-                     amrex::MultiFab& riemannDeriv ) const
+    //! Add synchronized face contributions to the cell-centered RHS
+    //! \param[in] p Primitive solution state
+    //! \param[in] geom Domain geometry
+    //! \param[in] flux Synchronized conservative face fluxes
+    //! \param[in] riemann Synchronized face pressure and normal-velocity data
+    //! \param[in,out] rhs Cell-centered right hand side to accumulate into
+    //! \param[in,out] riemannDeriv Per-cell Riemann-derivative scratch
+    //! \details Forms the finite-volume surface integral from the difference
+    //!   between a cell's low and high face fluxes in every direction. It also
+    //!   accumulates each material's velocity-contracted pressure derivative
+    //!   and the interface-velocity divergence for nonConservativeInt().
+    void surfInt(
+      const amrex::MultiFab& p,
+      const amrex::Geometry& geom,
+      const std::array< amrex::MultiFab, AMREX_SPACEDIM >& flux,
+      const std::array< amrex::MultiFab, AMREX_SPACEDIM >& riemann,
+      amrex::MultiFab& rhs,
+      amrex::MultiFab& riemannDeriv ) const
     {
       const auto* dx = geom.CellSize();
-      const auto& domain = geom.Domain();
+      const auto vol = dx[0] * dx[1] * dx[2];
+      const int ncomp = static_cast<int>(m_ncomp);
+      const int nmat = static_cast<int>(m_nmat);
 
-      int ncomp = static_cast<int>(m_ncomp);
-      int nprim = static_cast<int>(m_nprim);
-      int nmat = static_cast<int>(m_nmat);
-
-      for (amrex::MFIter mfi(u); mfi.isValid(); ++mfi) {
-        const auto& uarr = u.array(mfi);
+      for (amrex::MFIter mfi(rhs); mfi.isValid(); ++mfi) {
         const auto& parr = p.array(mfi);
         const auto& rhsarr = rhs.array(mfi);
         const auto& rdarr = riemannDeriv.array(mfi);
         const auto& box = mfi.validbox();
 
-        for (int idir=0; idir<3; ++idir) {
-          if (geom.isPeriodic(idir)) continue;
+        for (int dir=0; dir<AMREX_SPACEDIM; ++dir) {
+          const auto d = static_cast<std::size_t>(dir);
+          const auto& farr = flux[d].array(mfi);
+          const auto& rarr = riemann[d].array(mfi);
+          const auto area = vol / dx[dir];
 
-          if (bcrec[0].lo(idir) != amrex::BCType::reflect_even ||
-              bcrec[0].hi(idir) != amrex::BCType::reflect_even)
-            Throw( "MultiMatHex currently supports only symmetry boundaries" );
-
-          tk::real volm = dx[0]*dx[1]*dx[2];
-          tk::real area = volm / dx[idir];
-
-          // Only cells whose face in idir coincides with the domain's low
-          // or high boundary. On a domain that is only one cell thick
-          // along idir, a cell's low and high faces both coincide with a
-          // physical boundary, so both contributions below must be
-          // applied (not treated as mutually exclusive).
           amrex::LoopOnCpu( box, [&] (int i, int j, int k) {
-            amrex::GpuArray<
-              amrex::GpuArray< tk::real, MaxNumComp >, 2 > state;
-            amrex::GpuArray< tk::real, MaxNumComp > riemVals;
-            std::array< int, 3 > ijk{{i,j,k}};
-            bool lo = ijk[static_cast<std::size_t>(idir)] == domain.smallEnd(idir);
-            bool hi = ijk[static_cast<std::size_t>(idir)] == domain.bigEnd(idir);
-            if (!lo && !hi) return;
+            // cell-index on the 'high' side of face
+            amrex::GpuArray< int, 3 > hi{{ i, j, k }};
+            ++hi[dir];
 
-            for (int ci=0; ci<ncomp; ++ci) state[0][ci] = uarr(i,j,k,ci);
-            for (int ci=0; ci<nprim; ++ci) state[0][ncomp+ci] = parr(i,j,k,ci);
+            // contribute conservative fluxes to RHS
+            for (int c=0; c<ncomp; ++c)
+              rhsarr(i,j,k,c) += area *
+                (farr(i,j,k,c) - farr(hi[0],hi[1],hi[2],c));
 
-            // Symmetry ghost state: reflect normal momentum and velocity.
-            for (int ci=0; ci<ncomp; ++ci)
-              state[1][ci] = state[0][ci];
-            for (int ci=0; ci<nprim; ++ci)
-              state[1][ncomp+ci] = state[0][ncomp+ci];
-            state[1][momentumIdx(nmat, idir)] =
-              -state[0][momentumIdx(nmat, idir)];
-            state[1][ncomp+velocityIdx(nmat, idir)] =
-              -state[0][ncomp+velocityIdx(nmat, idir)];
-
-            // lambda to do the Riemann solves and contributions
-            const auto contribute = [&] (tk::real normal) {
-              amrex::GpuArray< tk::real, 3 > fn{{ 0.0, 0.0, 0.0 }};
-              fn[idir] = normal;
-              const auto flux = HLLCMultiMat::flux(
-                nmat, ncomp, nprim, m_mat_blk, fn, state, riemVals );
-
-              for (int ci=0; ci<ncomp; ++ci)
-                rhsarr(i,j,k,ci) -= area*flux[ci];
-
-              for (int m=0; m<nmat; ++m) {
-                int c = m*3+idir;
-                rdarr(i,j,k,c) += area*fn[idir]*riemVals[m] / volm;
-              }
-              rdarr(i,j,k,3*nmat) += area*riemVals[nmat] / volm;
-            };
-
-            if (lo) contribute( -1.0 );
-            if (hi) contribute( 1.0 );
+            // collect Riemann derivatives for non-conservative product terms
+            for (int m=0; m<nmat; ++m)
+              rdarr(i,j,k,m) += parr(i,j,k,velocityIdx(nmat,dir)) *
+                area / vol * (rarr(hi[0],hi[1],hi[2],m) - rarr(i,j,k,m));
+            rdarr(i,j,k,nmat) += area / vol *
+              (rarr(hi[0],hi[1],hi[2],nmat) - rarr(i,j,k,nmat));
           } );
         }
       }
     }
 
-    //! \brief Volume flux-divergence integral
+    //! Volume flux-divergence integral
     //! \details Counterpart of tk::volInt/volInt_constP
     //!   (src/PDE/Integrate/Volume.cpp). At P0, this term vanishes
     //!   identically: constant basis functions have zero gradient, so
@@ -364,19 +337,17 @@ class MultiMatHex {
       // dB_i, and accumulate into rhs.
     }
 
-    //! \brief Non-conservative product integral
+    //! Non-conservative product integral
     //! \param[in] u Solution state
-    //! \param[in] p Primitive variable vector
-    //! \param[in] riemannDeriv Per-cell derivative buffer accumulated (and
-    //!   volume-normalized) by surfInt()/bndSurfInt()
+    //! \param[in] riemannDeriv Per-cell contracted pressure derivatives and
+    //!   velocity divergence accumulated by surfInt()
     //! \param[in] geom Domain geometry, used for cell size and periodicity
     //! \param[in,out] rhs Right hand side to accumulate into
     //! \details Evaluates the non-conservative product via a pure per-cell
     //!   volume loop (no face access) that never touches neighbors directly.
-    //!   To do that, it reads the riemannDeriv buffer already gathered from the
-    //!   previous two face loops.
+    //!   It reads the velocity-contracted material pressure gradients and
+    //!   interface-velocity divergence gathered by surfInt().
     void nonConservativeInt( const amrex::MultiFab& u,
-                             const amrex::MultiFab& p,
                              const amrex::MultiFab& riemannDeriv,
                              const amrex::Geometry& geom,
                              amrex::MultiFab& rhs ) const
@@ -394,7 +365,6 @@ class MultiMatHex {
 
       for (amrex::MFIter mfi(u); mfi.isValid(); ++mfi) {
         const auto& uarr = u.array(mfi);
-        const auto& parr = p.array(mfi);
         const auto& rdarr = riemannDeriv.array(mfi);
         const auto& rhsarr = rhs.array(mfi);
         const auto& box = mfi.validbox();
@@ -406,19 +376,12 @@ class MultiMatHex {
 
           // Bulk properties
           tk::real rhob(0.0);
-          amrex::GpuArray< tk::real, 3 > dap{{ 0, 0, 0 }};
+          tk::real velGradP(0.0);
           for (int m=0; m<nmat; ++m) {
             // density
             rhob += uarr(i,j,k,densityIdx(nmat,m));
-
-            // pressure gradient
-            for (int idir=0; idir<3; ++idir)
-              dap[idir] += rdarr(i,j,k,3*m+idir);
+            velGradP += rdarr(i,j,k,m);
           }
-          // velocity
-          amrex::GpuArray< tk::real, 3 > vel{{ parr(i,j,k,velocityIdx(nmat,0)),
-                                               parr(i,j,k,velocityIdx(nmat,1)),
-                                               parr(i,j,k,velocityIdx(nmat,2)) }};
 
           // Material properties
           for (int m=0; m<nmat; ++m) {
@@ -429,25 +392,17 @@ class MultiMatHex {
           for (int m=0; m<nmat; ++m) {
             // volume fraction
             ncn[volfracIdx(nmat,m)] = uarr(i,j,k,volfracIdx(nmat,m))
-                                    * rdarr(i,j,k,3*nmat);
+                                    * rdarr(i,j,k,nmat);
             // continuity
             ncn[densityIdx(nmat,m)] = 0.0;
             // momentum
             for (int idir=0; idir<3; ++idir)
               ncn[momentumIdx(nmat,idir)] = 0.0;
             // energy
-            for (int idir=0; idir<3; ++idir)
-              ncn[energyIdx(nmat,m)] -= vel[idir] * ( Ymat[m]*dap[idir]
-                - rdarr(i,j,k,3*m+idir) );
+            ncn[energyIdx(nmat,m)] -= Ymat[m]*velGradP - rdarr(i,j,k,m);
           }
 
-          // TODO(user): pressure/velocity-gradient-style non-conservative
-          // source terms per material, using rdarr(i,j,k,:) (populated by
-          // surfInt()/bndSurfInt(), see riemannDerivNComp() for layout:
-          // 3*nmat pressure-derivative terms then 1 Riemann-velocity
-          // term), reading uarr(i,j,k,:)/parr(i,j,k,:) for the local
-          // state, and accumulating into src[0..nmat) before scattering
-          // into rhsarr(i,j,k,:).
+          // Contribute to RHS
           for (int c=0; c<ncomp; ++c)
           {
             rhsarr(i,j,k,c) += volm * ncn[c];
@@ -528,40 +483,51 @@ class MultiMatHex {
       }
     }
 
-    //! \brief Compute the right hand side
+    //! Compute the right hand side
     //! \param[in] t Physical time
     //! \param[in] u Solution state
     //! \param[in] p Primitive variable vector
     //! \param[in] geom Domain geometry
-    //! \param[in] bcrec Per-direction low/high boundary condition types
+    //! \param[in] flux Synchronized conservative face fluxes
+    //! \param[in] riemann Synchronized Riemann face data
+    //! \param[in,out] srcFlag Whether a source term is applied in each cell
     //! \param[in,out] rhs Right hand side to fill
-    //! \param[in,out] riemannDeriv Per-cell derivative buffer to fill
-    //! \details Accumulates the interior-face, boundary-face, volume,
-    //!   physics-source, and pressure-relaxation contributions. DGIMEX
-    //!   communicates rhs and riemannDeriv before adding the non-conservative
-    //!   integral.
-    void rhs( [[maybe_unused]] tk::real t,
+    //! \details Assembles the cell-centered flux divergence from already
+    //!   synchronized face data, then adds the volume, physics-source,
+    //!   pressure-relaxation, and non-conservative contributions.
+    void rhs( tk::real t,
               const amrex::MultiFab& u,
               const amrex::MultiFab& p,
               const amrex::Geometry& geom,
-              const amrex::Vector< amrex::BCRec >& bcrec,
-              amrex::MultiFab& rhs,
-              amrex::MultiFab& riemannDeriv ) const
+              const std::array< amrex::MultiFab, AMREX_SPACEDIM >& flux,
+              const std::array< amrex::MultiFab, AMREX_SPACEDIM >& riemann,
+              amrex::iMultiFab& srcFlag,
+              amrex::MultiFab& rhs ) const
     {
       rhs.setVal( 0.0 );
-      riemannDeriv.setVal( 0.0 );
+      m_riemannDeriv.setVal( 0.0 );
 
-      surfInt( u, p, geom, rhs, riemannDeriv );
-      bndSurfInt( u, p, geom, bcrec, rhs, riemannDeriv );
-      if (m_inputdeck.get< tag::ndof >() > 1) volInt( u, p, rhs );
+      // Surface integrals
+      surfInt( p, geom, flux, riemann, rhs, m_riemannDeriv );
 
-      for (const auto& phys : m_physics) phys.physSrc( rhs );
+      // Volume integral for high-order discretizations
+      if (m_inputdeck.get< tag::ndof >() > 1) {
+        Throw("High-order discretizations not set up.");
+        volInt( u, p, rhs );
+      }
 
+      // Physics sources
+      for (const auto& phys : m_physics) phys.physSrc( t, srcFlag, rhs );
+
+      // Pressure relaxation
       if (m_inputdeck.get< tag::multimat, tag::prelax >())
         pressureRelaxationInt( u, p, geom, rhs );
+
+      // Non-conservative product term
+      nonConservativeInt( u, m_riemannDeriv, geom, rhs );
     }
 
-    //! \brief Update primitive quantities from the solution state
+    //! Update primitive quantities from the solution state
     //! \param[in] u Solution state
     //! \param[in,out] p Primitive variable vector to fill
     //! \details Cell-centered (DGP0) counterpart of DGMultiMat's
@@ -601,7 +567,7 @@ class MultiMatHex {
       }
     }
 
-    //! \brief Compute allowable time step size
+    //! Compute allowable time step size
     //! \param[in] geom Domain geometry, used to compute cell size
     //! \param[in] u Solution state
     //! \param[in] p Primitive variable vector
@@ -676,17 +642,55 @@ class MultiMatHex {
       return n;
     }
 
-    //! \brief Compute specific total energy (skeleton, empty)
+    //! Compute specific total energy (skeleton, empty)
     //! \param[in] e Element id for which specific total energy is required
     //! \return Specific total energy
     tk::real sp_totalenergy( [[maybe_unused]] std::size_t e ) const
     { return 0.0; }
 
   private:
+    //! Boundary-state transformations supported by MultiMatHex
+    enum class BoundaryCondition : unsigned char { extrapolate, symmetry };
+
+    //! Translate an AMReX boundary code to a MultiMatHex transformation
+    static BoundaryCondition boundaryCondition( int bc )
+    {
+      if (bc == amrex::BCType::reflect_even)
+        return BoundaryCondition::symmetry;
+      if (bc == amrex::BCType::foextrap)
+        return BoundaryCondition::extrapolate;
+      Throw( "MultiMatHex supports only symmetry or extrapolate boundaries" );
+    }
+
+    //! Apply the selected transformation to an exterior Riemann state
+    //! \details The exterior state is initialized from its adjacent interior
+    //!   state before this function is called. Extrapolation therefore leaves
+    //!   it unchanged, while symmetry reverses its normal velocity components.
+    static void applyBoundaryCondition(
+      BoundaryCondition bc,
+      amrex::GpuArray< tk::real, MaxNumComp >& state,
+      int nmat,
+      int ncomp,
+      int dir )
+    {
+      switch (static_cast<int>(bc)) {
+        case static_cast<int>(BoundaryCondition::extrapolate):
+          return;
+        case static_cast<int>(BoundaryCondition::symmetry):
+          state[momentumIdx(nmat,dir)] *= -1.0;
+          state[ncomp+velocityIdx(nmat,dir)] *= -1.0;
+          return;
+        default:
+          Assert( false, "Unknown MultiMatHex boundary condition" );
+      }
+    }
+
     const inciter::ctr::InputDeck& m_inputdeck;  //!< Parsed input deck
     std::size_t m_ncomp;                   //!< Number of component eqns
     std::size_t m_nmat;                    //!< Number of materials
     std::size_t m_nprim;                   //!< Number of primitive vars
+    //! Reusable per-cell scratch for Riemann-solution derivatives
+    mutable amrex::MultiFab m_riemannDeriv;
     std::vector< PhysicsTerm > m_physics;  //!< Stacked physics contributions
     std::vector< inciter::EOS > m_mat_blk; //!< Material EOS block
 };

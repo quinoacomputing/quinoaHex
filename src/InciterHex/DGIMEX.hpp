@@ -19,6 +19,7 @@
 #include "NoWarning/AMReX_DistributionMapping.hpp"
 #include "NoWarning/AMReX_Geometry.hpp"
 #include "NoWarning/AMReX_BCRec.hpp"
+#include "NoWarning/AMReX_YAFluxRegister.hpp"
 #include "InciterHex/Options/PDE.hpp"
 #include "InciterHex/Options/Problem.hpp"
 #include "InciterHex/InputDeck/InputDeck.hpp"
@@ -62,8 +63,35 @@ class DGIMEX {
     tk::real dt() const
     { return m_pde.dt( m_geom, m_u, m_p, m_srcFlag ); }
 
-    //! Advance the solution by one time step using SSP-RK3
-    void step( tk::real t, tk::real dt );
+    //! Number of Runge-Kutta stages
+    std::size_t nstage() const { return m_nstage; }
+
+    //! Save the solution at the start of a Runge-Kutta step
+    void beginStep();
+
+    //! Compute the physical time of a Runge-Kutta stage
+    tk::real stageTime( std::size_t stage, tk::real t, tk::real dt ) const;
+
+    //! Compute face-centered data for a Runge-Kutta stage
+    void computeStage( tk::real t );
+
+    //! Assemble the right hand side for a Runge–Kutta stage
+    void assembleStage( tk::real t );
+
+    //! Apply a Runge–Kutta stage update after synchronization
+    void updateStage( std::size_t stage, tk::real t, tk::real dt );
+
+    //! Apply a coarse–fine flux-register correction to this level's RHS
+    void reflux( amrex::YAFluxRegister& reg )
+    { reg.Reflux( m_rhs ); }
+
+    //! Const access to one direction's conservative face fluxes
+    const amrex::MultiFab& faceFlux( int dir ) const
+    { return m_faceFlux[static_cast<std::size_t>(dir)]; }
+
+    //! Access one direction's Riemann face data
+    amrex::MultiFab& faceRiemann( int dir )
+    { return m_faceRiemann[static_cast<std::size_t>(dir)]; }
 
     //! Update solution boundaries and primitives from the conserved state
     void updateBndryAndPrimitives();
@@ -92,8 +120,10 @@ class DGIMEX {
     amrex::MultiFab m_un;
     //! Scratch right-hand-side storage
     amrex::MultiFab m_rhs;
-    //! Per-cell derivatives of Riemann-solution quantities
-    amrex::MultiFab m_riemannDeriv;
+    //! Reusable conservative face-flux scratch in each Cartesian direction
+    std::array< amrex::MultiFab, AMREX_SPACEDIM > m_faceFlux;
+    //! Riemann pressure/velocity data on faces in each Cartesian direction
+    std::array< amrex::MultiFab, AMREX_SPACEDIM > m_faceRiemann;
     //! \brief Cell volume at the start of the current time step, snapshotted
     //!   once per step (not per stage): AMR is assumed to regrid only at
     //!   step boundaries, so the volume is constant across all 3 RK stages
