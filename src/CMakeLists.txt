@@ -240,9 +240,9 @@ endif()
 
 # Defaults for runner, used to run regression tests
 set(RUNNER_REQUIRED false)
-set(RUNNER "${CHARM_RUN}" CACHE STRING
+set(RUNNER "mpirun" CACHE STRING
     "Parallel/serial job runner, used to run regression tests")
-set(RUNNER_NCPUS_ARG "+p" CACHE STRING
+set(RUNNER_NCPUS_ARG "-n" CACHE STRING
     "The argument used to specify the number of PEs for the runner")
 set(RUNNER_ARGS "" CACHE STRING
     "Arguments to pass to the parallel/serial job runner, e.g., to mpirun.")
