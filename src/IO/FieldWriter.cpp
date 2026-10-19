@@ -30,6 +30,11 @@ enum class Field {
 
 Field
 fieldKind( const std::string& name )
+// *****************************************************************************
+// Return the field selector corresponding to an output-variable name
+//! \param[in] name Configured field-output variable name
+//! \return Field selector used to evaluate the output variable
+// *****************************************************************************
 {
   if (name == "bulk-density") return Field::BulkDensity;
   if (name == "material-indicator") return Field::MaterialIndicator;
@@ -50,6 +55,17 @@ AMREX_GPU_HOST_DEVICE
 inline amrex::Real
 fieldValue( Field field, const auto& ua, const auto& pa,
             int i, int j, int k, int nmat )
+// *****************************************************************************
+// Evaluate one selected field at a cell
+//! \param[in] field Field selector
+//! \param[in] ua Conserved solution data
+//! \param[in] pa Primitive solution data
+//! \param[in] i Cell index in the x direction
+//! \param[in] j Cell index in the y direction
+//! \param[in] k Cell index in the z direction
+//! \param[in] nmat Number of materials
+//! \return Selected field value at the cell
+// *****************************************************************************
 {
   amrex::Real value = 0.0;
   switch (field) {
@@ -87,6 +103,11 @@ fieldValue( Field field, const auto& ua, const auto& pa,
 
 void
 tk::appendFieldOutputSeries( const std::string& plotfile, tk::real time )
+// *****************************************************************************
+// Append a plotfile entry to the ParaView field-output series index
+//! \param[in] plotfile Plotfile directory name
+//! \param[in] time Physical time represented by the plotfile
+// *****************************************************************************
 {
   if (!amrex::ParallelDescriptor::IOProcessor()) return;
 
@@ -126,51 +147,74 @@ tk::appendFieldOutputSeries( const std::string& plotfile, tk::real time )
 
 void
 tk::writeFieldOutput(
-  const amrex::BoxArray& ba,
-  const amrex::DistributionMapping& dm,
-  const amrex::MultiFab& u,
-  const amrex::MultiFab& p,
+  const amrex::Vector< const amrex::MultiFab* >& u,
+  const amrex::Vector< const amrex::MultiFab* >& p,
   int nmat,
   const std::vector< std::string >& names,
-  const amrex::Geometry& geom,
+  const amrex::Vector< amrex::Geometry >& geom,
+  const amrex::Vector< amrex::IntVect >& refRatio,
   uint64_t it,
   tk::real t )
 // *****************************************************************************
-// Write selected cell-centered fields in an AMReX plotfile
-//! \param[in] ba Domain decomposition into boxes
-//! \param[in] dm Box-to-rank distribution
-//! \param[in] u Conservative solution vector
-//! \param[in] p Primitive variable vector
+// Write selected cell-centered fields in a multilevel AMReX plotfile
+//! \param[in] u Per-level conservative solution vectors
+//! \param[in] p Per-level primitive solution vectors
 //! \param[in] nmat Number of materials
 //! \param[in] names Names of fields to write
-//! \param[in] geom Domain geometry
+//! \param[in] geom Per-level domain geometries
+//! \param[in] refRatio Refinement ratio between adjacent levels
 //! \param[in] it Iteration count
 //! \param[in] t Physical time
 // *****************************************************************************
 {
+  Assert( !u.empty() && u.size() == p.size() && u.size() == geom.size(),
+    "Invalid multilevel field-output data" );
+  Assert( refRatio.size()+1 == u.size(),
+    "Invalid multilevel field-output refinement ratios" );
+
   std::vector< Field > fields;
   fields.reserve( names.size() );
   for (const auto& name : names)
     fields.push_back( fieldKind(name) );
 
-  amrex::MultiFab output( ba, dm, static_cast<int>(names.size()), 0 );
+  // Get AMR details
+  const auto nlevels = static_cast<int>(u.size());
+  const auto nlevelSize = static_cast<std::size_t>(nlevels);
+  amrex::Vector< amrex::MultiFab > output( nlevelSize );
+  amrex::Vector< const amrex::MultiFab* > outputPtr( nlevelSize );
 
-  for (int c=0; c<static_cast<int>(names.size()); ++c) {
-    for (amrex::MFIter mfi(output); mfi.isValid(); ++mfi) {
-      const auto bx = mfi.validbox();
-      auto out = output.array(mfi);
-      const auto ua = u.const_array(mfi);
-      const auto pa = p.const_array(mfi);
-      const auto field = fields[static_cast<std::size_t>(c)];
-      amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-        out(i,j,k,c) = fieldValue(field, ua, pa, i, j, k, nmat);
-      });
+  // Loop over AMR levels
+  for (std::size_t l=0; l<nlevelSize; ++l) {
+    output[l] = amrex::MultiFab(
+      u[l]->boxArray(), u[l]->DistributionMap(),
+      static_cast<int>(names.size()), /* ngrow = */ 0 );
+    outputPtr[l] = &output[l];
+
+    // Fill in each level's field output
+    for (int c=0; c<static_cast<int>(names.size()); ++c) {
+      for (amrex::MFIter mfi(output[l]); mfi.isValid(); ++mfi) {
+        const auto bx = mfi.validbox();
+        auto out = output[l].array(mfi);
+        const auto ua = u[l]->const_array(mfi);
+        const auto pa = p[l]->const_array(mfi);
+        const auto field = fields[static_cast<std::size_t>(c)];
+        amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+          out(i,j,k,c) = fieldValue(field, ua, pa, i, j, k, nmat);
+        });
+      }
     }
   }
 
   const amrex::Vector< std::string > amrex_names( names.begin(), names.end() );
-  const auto plotfile = amrex::Concatenate("plt", static_cast<int>(it), 5);
-  amrex::WriteSingleLevelPlotfile(
-    plotfile, output, amrex_names, geom, t, static_cast<int>(it) );
+
+  // Output file/dir name
+  const auto plotfile = amrex::Concatenate("plt", static_cast<int>(it), 7);
+  const amrex::Vector< int > levelSteps( nlevelSize, static_cast<int>(it) );
+
+  // Write field output
+  amrex::WriteMultiLevelPlotfile( plotfile, nlevels, outputPtr, amrex_names,
+    geom, t, levelSteps, refRatio );
+
+  // Field output series file update
   appendFieldOutputSeries( plotfile, t );
 }

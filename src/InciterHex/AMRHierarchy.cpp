@@ -13,6 +13,7 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 
 #include "AMRHierarchy.hpp"
 #include "NoWarning/AMReX_FillPatchUtil.hpp"
@@ -54,7 +55,8 @@ AMRHierarchy::AMRHierarchy(
   m_bcrec( bcrec ),
   m_schemeType( inputdeck.get< tag::scheme >() ),
   m_scheme( static_cast<std::size_t>(maxLevel()+1) ),
-  m_fluxRegister( static_cast<std::size_t>(maxLevel()+1) )
+  m_fluxRegister( static_cast<std::size_t>(maxLevel()+1) ),
+  m_taggingEnabled( false )
 // *****************************************************************************
 // Constructor
 //! \param[in] level0Geom Geometry of the base AMR level
@@ -74,6 +76,66 @@ AMRHierarchy::dt() const
   for (int lev=1; lev<=finestLevel(); ++lev)
     mindt = std::min( mindt, scheme(lev).dt() );
   return mindt;
+}
+
+inciterhex::AMRDiagnostics
+AMRHierarchy::diagnostics() const
+// *****************************************************************************
+// Compute diagnostics over the non-overlapping composite hierarchy
+//! \return Composite residual norms and total energy
+// *****************************************************************************
+{
+  const auto ncomp = scheme(0).solutionVec().nComp();
+  AMRDiagnostics d{
+    std::vector< tk::real >(static_cast<std::size_t>(ncomp), 0.0),
+    0.0 };
+
+  // Loop over all AMR levels
+  for (int lev=0; lev<=finestLevel(); ++lev) {
+    const auto& currentScheme = scheme(lev);
+    const auto& u = currentScheme.solutionVec();
+    const auto& un = currentScheme.previousSolutionVec();
+
+    // Mask that determines overlapping regions
+    amrex::iMultiFab mask(
+      u.boxArray(), u.DistributionMap(), /* ncomp = */ 1, /* ngrow = */ 0 );
+    mask.setVal( 1 );
+
+    // If current level is coarse, mask the region with fine-mesh coverage
+    if (lev < finestLevel())
+      mask = amrex::makeFineMask(
+        u, boxArray(lev+1), refRatio(lev), /* crse_value = */ 1,
+        /* fine_value = */ 0 );
+
+    // Actual residual calcuations
+    const auto* dx = Geom(lev).CellSize();
+    const auto cellVolume = dx[0] * dx[1] * dx[2];
+    for (amrex::MFIter mfi(u); mfi.isValid(); ++mfi) {
+      const auto& uarr = u.const_array(mfi);
+      const auto& unarr = un.const_array(mfi);
+      const auto& marr = mask.const_array(mfi);
+      amrex::LoopOnCpu( mfi.validbox(), [&] (int i, int j, int k) {
+        if (marr(i,j,k) == 0) return;
+        for (int c=0; c<ncomp; ++c) {
+          const auto residual = uarr(i,j,k,c) - unarr(i,j,k,c);
+          d.l2res[static_cast<std::size_t>(c)] +=
+            cellVolume * residual * residual;
+        }
+        d.totalenergy +=
+          cellVolume * currentScheme.totalEnergy( uarr, i, j, k );
+      } );
+    }
+
+  }
+
+  // MPI reductions
+  amrex::ParallelDescriptor::ReduceRealSum( d.l2res.data(), ncomp );
+  amrex::ParallelDescriptor::ReduceRealSum( d.totalenergy );
+
+  // Finalize residual L2 norms
+  for (auto& value : d.l2res) value = std::sqrt(value);
+
+  return d;
 }
 
 void
@@ -168,11 +230,21 @@ AMRHierarchy::adapt( uint64_t it, tk::real time )
   // 1. fill ghost cells on every currently existing level
   for (int lev=0; lev<=finestLevel(); ++lev) fillPatch( lev, time );
   // 2. regrid beginning from level 0
+  m_taggingEnabled = true;
   amrex::AmrCore::regrid( 0, time );
+  m_taggingEnabled = false;
   // 3. average fine-level data back onto covered coarse cells
   averageDown();
   // 4. fills ghost cells again, now using the new hierarchy
   for (int lev=0; lev<=finestLevel(); ++lev) fillPatch( lev, time );
+
+  amrex::Print() << "AMR regrid: finest level = " << finestLevel()
+                 << ", grids = [";
+  for (int lev=0; lev<=finestLevel(); ++lev) {
+    if (lev > 0) amrex::Print() << ", ";
+    amrex::Print() << boxArray(lev).size();
+  }
+  amrex::Print() << "]\n";
 
   return true;
 }
@@ -194,6 +266,7 @@ AMRHierarchy::MakeNewLevelFromScratch(
   Assert( lev == 0, "Initial AMR refinement is disabled" );
   auto& s = m_scheme[static_cast<std::size_t>(lev)];
   s.emplace( createScheme(lev,ba,dm) );
+  s->beginStep();
 }
 
 void
@@ -214,6 +287,7 @@ AMRHierarchy::MakeNewLevelFromCoarse(
   s.emplace( createScheme(lev,ba,dm) );
   if (lev > 0) defineFluxRegister( lev );
   interpolateFromCoarse( lev, time );
+  s->beginStep();
 }
 
 void
@@ -248,12 +322,11 @@ AMRHierarchy::RemakeLevel(
     coarseBC, 0, fineBC, 0, refRatio(lev-1),
     replacement.prolongation(), bcs, 0 );
 
-  // Re-compute primitives and fill halo cells
-  replacement.updateBndryAndPrimitives();
-
   // Replace old level with replacement
   m_scheme[static_cast<std::size_t>(lev)] = std::move(replacement);
   if (lev > 0) defineFluxRegister( lev );
+  fillPatch( lev, time );
+  scheme(lev).beginStep();
 }
 
 void
@@ -269,8 +342,8 @@ AMRHierarchy::ClearLevel( int lev )
 
 void
 AMRHierarchy::ErrorEst(
-  [[maybe_unused]] int lev,
-  [[maybe_unused]] amrex::TagBoxArray& tags,
+  int lev,
+  amrex::TagBoxArray& tags,
   [[maybe_unused]] amrex::Real time,
   [[maybe_unused]] int ngrow )
 // *****************************************************************************
@@ -279,10 +352,50 @@ AMRHierarchy::ErrorEst(
 //! \param[in,out] tags Cell-refinement tags
 //! \param[in] time Physical time
 //! \param[in] ngrow Number of tag ghost cells
-//! \details Tagging is intentionally empty until the fixed internal estimator
-//!   is implemented in the tagging increment.
+//! \details Delegates the PDE-specific error estimate for each accessible
+//!   neighbor pair to the selected scheme.
 // *****************************************************************************
-{}
+{
+  if (!m_taggingEnabled) return;
+
+  const auto& currentScheme = scheme(lev);
+  const auto& u = currentScheme.solutionVec();
+  const auto& p = currentScheme.primitiveVec();
+  const auto& domain = Geom(lev).Domain();
+  const auto& grids = boxArray(lev);
+
+  for (amrex::MFIter mfi(u); mfi.isValid(); ++mfi) {
+    const auto& uarr = u.const_array(mfi);
+    const auto& parr = p.const_array(mfi);
+    const auto& tarr = tags.array(mfi);
+
+    amrex::LoopOnCpu( mfi.validbox(), [&] (int i, int j, int k) {
+      amrex::GpuArray< int, 3 > cell{{ i, j, k }};
+      bool refine = false;
+
+      for (int dir=0; dir<AMREX_SPACEDIM; ++dir) {
+        for (int side=-1; side<=1; side+=2) {
+          auto neighbor = cell;
+          neighbor[dir] += side;
+          const amrex::IntVect iv(
+            neighbor[0], neighbor[1], neighbor[2] );
+          if (!Geom(lev).isPeriodic(dir) && !domain.contains(iv)) continue;
+          if (domain.contains(iv) && !grids.contains(iv)) continue;
+
+          // Call into scheme->PDE for error-measure
+          if (currentScheme.errorForAMR( uarr, parr, cell, neighbor )) {
+            refine = true;
+            break;
+          }
+        }
+        if (refine) break;
+      }
+
+      // Tag cells for AMR appropriately
+      if (refine) tarr(i,j,k) = amrex::TagBox::SET;
+    } );
+  }
+}
 
 void
 AMRHierarchy::interpolateFromCoarse( int lev, tk::real time )
@@ -300,6 +413,8 @@ AMRHierarchy::interpolateFromCoarse( int lev, tk::real time )
   amrex::PhysBCFunctNoOp coarseBC;
   amrex::PhysBCFunctNoOp fineBC;
 
+  // A new fine level has no valid data for fillPatch() to use as its source.
+  // Initialize its valid and ghost conserved cells entirely from the parent.
   amrex::InterpFromCoarseLevel(
     fine, fine.nGrowVect(), time, coarse, 0, 0, ncomp,
     Geom(lev-1), Geom(lev), coarseBC, 0, fineBC, 0,
@@ -307,6 +422,7 @@ AMRHierarchy::interpolateFromCoarse( int lev, tk::real time )
 
   // Re-compute primitives and fill halo cells
   scheme(lev).updateBndryAndPrimitives();
+  fillPrimitivePatch( lev, time );
 }
 
 void
@@ -328,6 +444,7 @@ AMRHierarchy::fillPatch( int lev, tk::real time )
     amrex::PhysBCFunctNoOp coarseBC;
     amrex::PhysBCFunctNoOp fineBC;
 
+    // Fill the ghosts
     amrex::FillPatchTwoLevels(
       fine, fine.nGrowVect(), time, coarseSource, sourceTime,
       fineSource, sourceTime, 0, 0, ncomp, Geom(lev-1), Geom(lev),
@@ -337,6 +454,38 @@ AMRHierarchy::fillPatch( int lev, tk::real time )
 
   // Re-compute primitives and fill halo cells
   scheme(lev).updateBndryAndPrimitives();
+  if (lev > 0) fillPrimitivePatch( lev, time );
+}
+
+void
+AMRHierarchy::fillPrimitivePatch( int lev, tk::real time )
+// *****************************************************************************
+// Fill a fine level's primitive same-level and coarse/fine ghost cells
+//! \param[in] lev Fine AMR level
+//! \param[in] time Physical time
+// *****************************************************************************
+{
+  Assert( lev > 0, "Level zero has no coarse primitive source" );
+  auto& fine = scheme(lev).primitiveVec();
+  auto& coarse = scheme(lev-1).primitiveVec();
+  const auto ncomp = fine.nComp();
+  const auto bcs = boundaryConditions( ncomp );
+
+  // Collect data needed for AMReX interface for the filling
+  amrex::Vector< amrex::MultiFab* > coarseSource{ &coarse };
+  amrex::Vector< amrex::MultiFab* > fineSource{ &fine };
+  // all AMR levels are at sync'ed time currently
+  amrex::Vector< amrex::Real > sourceTime{ time };
+  // No BC treatment (fluxes enforce this)
+  amrex::PhysBCFunctNoOp coarseBC;
+  amrex::PhysBCFunctNoOp fineBC;
+
+  // Fill the ghosts
+  amrex::FillPatchTwoLevels(
+    fine, fine.nGrowVect(), time, coarseSource, sourceTime,
+    fineSource, sourceTime, 0, 0, ncomp, Geom(lev-1), Geom(lev),
+    coarseBC, 0, fineBC, 0, refRatio(lev-1),
+    scheme(lev).prolongation(), bcs, 0 );
 }
 
 void

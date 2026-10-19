@@ -25,6 +25,7 @@
 #include "NoWarning/AMReX_BCRec.hpp"
 #include "NoWarning/AMReX_BoxArray.hpp"
 #include "NoWarning/AMReX_DistributionMapping.hpp"
+#include "NoWarning/AMReX_Array.hpp"
 #include "Types.hpp"
 #include "InciterHex/Options/PDE.hpp"
 #include "InciterHex/Options/Problem.hpp"
@@ -99,6 +100,20 @@ class PDE {
     void updatePrimitives( const amrex::MultiFab& u, amrex::MultiFab& p ) const
     { self->updatePrimitives( u, p ); }
 
+    //! Evaluate the PDE-specific AMR error estimate between neighboring cells
+    bool errorForAMR(
+      const amrex::Array4< const amrex::Real >& u,
+      const amrex::Array4< const amrex::Real >& p,
+      const amrex::GpuArray< int, 3 >& cell,
+      const amrex::GpuArray< int, 3 >& neighbor ) const
+    { return self->errorForAMR( u, p, cell, neighbor ); }
+
+    //! Compute the PDE-specific energy density used for diagnostics
+    tk::real totalEnergy(
+      const amrex::Array4< const amrex::Real >& u,
+      int i, int j, int k ) const
+    { return self->totalEnergy( u, i, j, k ); }
+
     //! Compute allowable time step size
     tk::real dt( const amrex::Geometry& geom, const amrex::MultiFab& u,
                  const amrex::MultiFab& p,
@@ -138,6 +153,14 @@ class PDE {
                          amrex::MultiFab& rhs ) const = 0;
       virtual void updatePrimitives( const amrex::MultiFab& u,
                                       amrex::MultiFab& p ) const = 0;
+      virtual bool errorForAMR(
+        const amrex::Array4< const amrex::Real >& u,
+        const amrex::Array4< const amrex::Real >& p,
+        const amrex::GpuArray< int, 3 >& cell,
+        const amrex::GpuArray< int, 3 >& neighbor ) const = 0;
+      virtual tk::real totalEnergy(
+        const amrex::Array4< const amrex::Real >& u,
+        int i, int j, int k ) const = 0;
       virtual tk::real dt( const amrex::Geometry& geom,
                             const amrex::MultiFab& u,
                             const amrex::MultiFab& p,
@@ -179,6 +202,16 @@ class PDE {
       void updatePrimitives( const amrex::MultiFab& u,
                               amrex::MultiFab& p ) const override
       { data.updatePrimitives( u, p ); }
+      bool errorForAMR(
+        const amrex::Array4< const amrex::Real >& u,
+        const amrex::Array4< const amrex::Real >& p,
+        const amrex::GpuArray< int, 3 >& cell,
+        const amrex::GpuArray< int, 3 >& neighbor ) const override
+      { return data.errorForAMR( u, p, cell, neighbor ); }
+      tk::real totalEnergy(
+        const amrex::Array4< const amrex::Real >& u,
+        int i, int j, int k ) const override
+      { return data.totalEnergy( u, i, j, k ); }
       tk::real dt( const amrex::Geometry& geom, const amrex::MultiFab& u,
                    const amrex::MultiFab& p,
                    const amrex::iMultiFab& srcFlag ) const override

@@ -13,23 +13,20 @@
 #include <string>
 #include <vector>
 
-#include "NoWarning/AMReX_BoxArray.hpp"
-#include "NoWarning/AMReX_DistributionMapping.hpp"
 #include "NoWarning/AMReX_Geometry.hpp"
 #include "NoWarning/AMReX_MultiFab.hpp"
 #include "Types.hpp"
 
 namespace tk {
 
-//! Write selected cell-centered fields in an AMReX plotfile
+//! Write selected cell-centered fields in a multilevel AMReX plotfile
 void writeFieldOutput(
-  const amrex::BoxArray& ba,
-  const amrex::DistributionMapping& dm,
-  const amrex::MultiFab& u,
-  const amrex::MultiFab& p,
+  const amrex::Vector< const amrex::MultiFab* >& u,
+  const amrex::Vector< const amrex::MultiFab* >& p,
   int nmat,
   const std::vector< std::string >& names,
-  const amrex::Geometry& geom,
+  const amrex::Vector< amrex::Geometry >& geom,
+  const amrex::Vector< amrex::IntVect >& refRatio,
   uint64_t it,
   tk::real t );
 

@@ -20,6 +20,9 @@
 #include <exception>
 #include <string>
 
+//! Required by Base/Exception.cpp for backtrace-on-error control
+extern bool g_trace;
+
 //! Toolkit declarations and definitions for general purpose utilities
 namespace tk {
 

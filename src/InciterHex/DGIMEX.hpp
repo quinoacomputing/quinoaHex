@@ -59,6 +59,9 @@ class DGIMEX {
     //! Const-ref access to the primitive variable vector
     const amrex::MultiFab& primitiveVec() const { return m_p; }
 
+    //! Non-const access to the primitive variable vector
+    amrex::MultiFab& primitiveVec() { return m_p; }
+
     //! Compute allowable time step size
     tk::real dt() const
     { return m_pde.dt( m_geom, m_u, m_p, m_srcFlag ); }
@@ -95,6 +98,20 @@ class DGIMEX {
 
     //! Update solution boundaries and primitives from the conserved state
     void updateBndryAndPrimitives();
+
+    //! Evaluate the PDE-specific AMR error estimate between neighboring cells
+    bool errorForAMR(
+      const amrex::Array4< const amrex::Real >& u,
+      const amrex::Array4< const amrex::Real >& p,
+      const amrex::GpuArray< int, 3 >& cell,
+      const amrex::GpuArray< int, 3 >& neighbor ) const
+    { return m_pde.errorForAMR( u, p, cell, neighbor ); }
+
+    //! Compute the PDE-specific energy density used for diagnostics
+    tk::real totalEnergy(
+      const amrex::Array4< const amrex::Real >& u,
+      int i, int j, int k ) const
+    { return m_pde.totalEnergy( u, i, j, k ); }
 
     //! Return the scheme's coarse-to-fine prolongation operator
     amrex::Interpolater* prolongation() const;

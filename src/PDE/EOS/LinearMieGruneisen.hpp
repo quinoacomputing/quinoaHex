@@ -17,7 +17,8 @@
 #ifndef LinearMieGruneisen_h
 #define LinearMieGruneisen_h
 
-#include "Data.hpp"
+#include "Exception.hpp"
+#include "Types.hpp"
 
 namespace inciter {
 

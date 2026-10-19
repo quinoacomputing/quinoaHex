@@ -14,7 +14,6 @@
 #include <cmath>
 #include <iomanip>
 #include <limits>
-#include <numeric>
 
 #include "NoWarning/AMReX.hpp"
 #include "NoWarning/AMReX_Print.hpp"
@@ -22,7 +21,6 @@
 
 #include "QuinoaConfig.hpp"
 #include "FieldWriter.hpp"
-#include "MultiMatIndexing.hpp"
 
 using inciterhex::TransporterHex;
 
@@ -160,6 +158,9 @@ TransporterHex::echoInputDeck() const
     m_print.item( "AMR frequency",
       m_inputdeck.get< tag::amr, tag::frequency >() );
     m_print.item( "Maximum refined AMR levels", amr_levels );
+    m_print.item( "AMR refinement ratio", 2 );
+    m_print.item( "AMR normalized-jump threshold", 0.2 );
+    m_print.item( "AMR tag buffer cells", 1 );
   }
 
   const auto& depvars = m_inputdeck.get< tag::depvar >();
@@ -299,7 +300,6 @@ TransporterHex::diagHeader( bool doprint ) const
   const auto var = m_amr->diagnosticNames();
   std::vector< std::string > names;
 
-  for (const auto& v : var) names.push_back( "L2(" + v + ')' );
   for (const auto& v : var) names.push_back( "L2(d" + v + ')' );
   names.push_back( "mE" );
 
@@ -450,9 +450,25 @@ TransporterHex::fieldOutput( uint64_t it, tk::real t )
   const auto& names = requested.empty() ? all : requested;
   const auto nmat = static_cast<int>(
     m_inputdeck.get< tag::multimat, tag::nmat >() );
-  tk::writeFieldOutput( m_amr->boxArray(0), m_amr->DistributionMap(0),
-    m_amr->solutionVec(0), m_amr->primitiveVec(0), nmat, names,
-    m_amr->Geom(0), it, t );
+
+  // Get AMR details
+  const auto nlevels = m_amr->finestLevel() + 1;
+  amrex::Vector< const amrex::MultiFab* > u( static_cast<std::size_t>(nlevels) );
+  amrex::Vector< const amrex::MultiFab* > p( static_cast<std::size_t>(nlevels) );
+  amrex::Vector< amrex::Geometry > geom( static_cast<std::size_t>(nlevels) );
+  amrex::Vector< amrex::IntVect > refRatio( static_cast<std::size_t>(nlevels-1) );
+
+  // Loop over each AMR level to get solution
+  for (int lev=0; lev<nlevels; ++lev) {
+    const auto l = static_cast<std::size_t>(lev);
+    u[l] = &m_amr->solutionVec(lev);
+    p[l] = &m_amr->primitiveVec(lev);
+    geom[l] = m_amr->Geom(lev);
+    if (lev+1 < nlevels) refRatio[l] = m_amr->refRatio(lev);
+  }
+
+  // Write field output
+  tk::writeFieldOutput( u, p, nmat, names, geom, refRatio, it, t );
 }
 
 std::string
@@ -540,45 +556,13 @@ TransporterHex::diagnostics( uint64_t it, tk::real t, tk::real dt,
 //! \details AMReX norm and sum functions reduce across MPI ranks internally
 // *****************************************************************************
 {
-  const auto& u = m_amr->solutionVec(0);
-  const auto& un = m_amr->previousSolutionVec(0);
-  const int ncomp = u.nComp();
-  amrex::Vector< int > comps(static_cast<std::size_t>(ncomp));
-  std::iota( begin(comps), end(comps), 0 );
-
-  const auto& geom = m_amr->Geom(0);
-  const auto* dx = geom.CellSize();
-  const auto cellvol = dx[0] * dx[1] * dx[2];
-  const auto meshvol = cellvol *
-    static_cast<tk::real>(geom.Domain().numPts());
-
-  auto l2u = u.norm2( comps );
-  for (auto& norm : l2u) norm *= std::sqrt(cellvol / meshvol);
-
-  std::vector< tk::real > l2res(static_cast<std::size_t>(ncomp), 0.0);
-  for (amrex::MFIter mfi(u); mfi.isValid(); ++mfi) {
-    const auto& uarr = u.array(mfi);
-    const auto& unarr = un.array(mfi);
-    amrex::LoopOnCpu( mfi.validbox(), [&] (int i, int j, int k) {
-      for (int c=0; c<ncomp; ++c) {
-        const auto du = uarr(i,j,k,c) - unarr(i,j,k,c);
-        l2res[static_cast<std::size_t>(c)] += du * du;
-      }
-    } );
-  }
-  amrex::ParallelDescriptor::ReduceRealSum( l2res.data(), ncomp );
-  for (auto& norm : l2res) norm = std::sqrt(cellvol * norm);
+  auto compositeDiagnostics = m_amr->diagnostics();
 
   if (m_initL2res.empty())
-    m_initL2res.assign( begin(l2res), end(l2res) );
-  for (std::size_t c=0; c<l2res.size(); ++c)
-    l2res[c] /= m_initL2res[c] + 1.0e-12;
-
-  const auto nmat = static_cast<int>(
-    m_inputdeck.get< tag::multimat, tag::nmat >() );
-  tk::real totalenergy(0.0);
-  for (int m=0; m<nmat; ++m)
-    totalenergy += cellvol * u.sum( energyIdx(nmat,m) );
+    m_initL2res.assign(
+      begin(compositeDiagnostics.l2res), end(compositeDiagnostics.l2res) );
+  for (std::size_t c=0; c<compositeDiagnostics.l2res.size(); ++c)
+    compositeDiagnostics.l2res[c] /= m_initL2res[c] + 1.0e-12;
 
   if (!doprint) return;
 
@@ -588,9 +572,10 @@ TransporterHex::diagnostics( uint64_t it, tk::real t, tk::real dt,
                       diag.get< tag::precision >(), std::ios_base::app );
 
   std::vector< tk::real > diagnostics;
-  diagnostics.insert( end(diagnostics), begin(l2u), end(l2u) );
-  diagnostics.insert( end(diagnostics), begin(l2res), end(l2res) );
-  diagnostics.push_back( totalenergy );
+  diagnostics.insert(
+    end(diagnostics), begin(compositeDiagnostics.l2res),
+    end(compositeDiagnostics.l2res) );
+  diagnostics.push_back( compositeDiagnostics.totalenergy );
 
   dw.diag( it, t, dt, diagnostics );
 }

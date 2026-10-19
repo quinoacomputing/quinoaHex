@@ -16,7 +16,8 @@
 #ifndef GodunovRomenski_h
 #define GodunovRomenski_h
 
-#include "Data.hpp"
+#include "Exception.hpp"
+#include "Types.hpp"
 
 namespace inciter {
 

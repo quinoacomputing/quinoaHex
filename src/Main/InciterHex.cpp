@@ -27,7 +27,6 @@
 #include "InciterHex/CmdLine/CmdLine.hpp"
 #include "InciterHex/CmdLine/Parser.hpp"
 
-//! Required by Base/Exception.cpp for backtrace-on-error control
 bool g_trace = true;
 
 int main( int argc, char* argv[] )

@@ -1014,7 +1014,8 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
       keywords.insert({"amr",
         "Start configuration block configuring adaptive mesh refinement",
         R"(This keyword introduces the optional amr block. If present, both
-        frequency and levels must be specified.)", "block-title"});
+        frequency and levels must be specified. Refinement uses an internal
+        ratio of two. All levels use a synchronized time step.)", "block-title"});
 
       keywords.insert({"frequency",
         "Set the AMR frequency in completed time steps",

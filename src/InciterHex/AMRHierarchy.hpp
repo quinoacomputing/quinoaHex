@@ -24,6 +24,12 @@
 
 namespace inciterhex {
 
+//! Composite diagnostics over the non-overlapping AMR hierarchy
+struct AMRDiagnostics {
+  std::vector< tk::real > l2res;
+  tk::real totalenergy;
+};
+
 //! AMReX adaptive mesh hierarchy and homogeneous per-level solution owner
 class AMRHierarchy : public amrex::AmrCore {
 
@@ -49,10 +55,6 @@ class AMRHierarchy : public amrex::AmrCore {
     const amrex::MultiFab& solutionVec( int lev ) const
     { return scheme(lev).solutionVec(); }
 
-    //! Const access to a level's previous solution state
-    const amrex::MultiFab& previousSolutionVec( int lev ) const
-    { return scheme(lev).previousSolutionVec(); }
-
     //! Const access to a level's primitive state
     const amrex::MultiFab& primitiveVec( int lev ) const
     { return scheme(lev).primitiveVec(); }
@@ -60,6 +62,9 @@ class AMRHierarchy : public amrex::AmrCore {
     //! Names of conserved quantities for diagnostics output
     std::vector< std::string > diagnosticNames() const
     { return scheme(0).diagnosticNames(); }
+
+    //! Compute residual norms and total energy with covered cells excluded
+    AMRDiagnostics diagnostics() const;
 
   protected:
     //! Create a new level from a coarser level
@@ -95,6 +100,8 @@ class AMRHierarchy : public amrex::AmrCore {
     amrex::Vector< std::optional< HexScheme > > m_scheme;
     //! Conservative coarse–fine flux registers, indexed by fine level
     amrex::Vector< std::optional< amrex::YAFluxRegister > > m_fluxRegister;
+    //! True only while a scheduled completed-step regrid is tagging cells
+    bool m_taggingEnabled;
 
     //! Construct the hierarchy-selected scheme and allocate one level's state
     HexScheme createScheme( int lev, const amrex::BoxArray& ba,
@@ -105,6 +112,9 @@ class AMRHierarchy : public amrex::AmrCore {
 
     //! Fill a level's same-level and coarse/fine ghost cells
     void fillPatch( int lev, tk::real time );
+
+    //! Fill a fine level's primitive coarse/fine ghost cells
+    void fillPrimitivePatch( int lev, tk::real time );
 
     //! Average fine conserved states onto covered coarse cells
     void averageDown();

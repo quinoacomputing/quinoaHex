@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cmath>
 #include <limits>
 #include <string>
 #include <utility>
@@ -565,6 +566,68 @@ class MultiMatHex {
           }
         } );
       }
+    }
+
+    //! Evaluate the Multimat AMR error estimate between neighboring cells
+    //! \param[in] u Conserved solution data
+    //! \param[in] p Primitive solution data
+    //! \param[in] cell Current-cell indices
+    //! \param[in] neighbor Neighbor-cell indices
+    //! \return True if a material volume fraction, bulk density, or bulk
+    //!   pressure has a normalized jump larger than the fixed threshold
+    bool errorForAMR(
+      const amrex::Array4< const amrex::Real >& u,
+      const amrex::Array4< const amrex::Real >& p,
+      const amrex::GpuArray< int, 3 >& cell,
+      const amrex::GpuArray< int, 3 >& neighbor ) const
+    {
+      constexpr tk::real refinementThreshold = 0.2;
+      const auto nmat = static_cast<int>(m_nmat);
+      const auto eps = std::numeric_limits< tk::real >::epsilon();
+
+      // Normalized jump as the error-measure
+      const auto jump = [eps] (tk::real a, tk::real b) {
+        return std::abs(a-b) /
+          std::max( std::max(std::abs(a),std::abs(b)), eps );
+      };
+
+      tk::real density = 0.0;
+      tk::real neighborDensity = 0.0;
+      tk::real pressure = 0.0;
+      tk::real neighborPressure = 0.0;
+      tk::real error = 0.0;
+      for (int m=0; m<nmat; ++m) {
+        error = std::max( error,
+          jump( u(cell[0],cell[1],cell[2],volfracIdx(nmat,m)),
+                u(neighbor[0],neighbor[1],neighbor[2], volfracIdx(nmat,m)) ) );
+        density += u(cell[0],cell[1],cell[2],densityIdx(nmat,m));
+        neighborDensity +=
+          u(neighbor[0],neighbor[1],neighbor[2],densityIdx(nmat,m));
+        pressure += p(cell[0],cell[1],cell[2],pressureIdx(nmat,m));
+        neighborPressure +=
+          p(neighbor[0],neighbor[1],neighbor[2],pressureIdx(nmat,m));
+      }
+
+      error = std::max( error, jump(density,neighborDensity) );
+      error = std::max( error, jump(pressure,neighborPressure) );
+      return error > refinementThreshold;
+    }
+
+    //! Compute the Multimat energy density used for diagnostics
+    //! \param[in] u Conserved solution data
+    //! \param[in] i Cell index in the x direction
+    //! \param[in] j Cell index in the y direction
+    //! \param[in] k Cell index in the z direction
+    //! \return Sum of material energy densities in the cell
+    tk::real totalEnergy(
+      const amrex::Array4< const amrex::Real >& u,
+      int i, int j, int k ) const
+    {
+      tk::real energy = 0.0;
+      const auto nmat = static_cast<int>(m_nmat);
+      for (int m=0; m<nmat; ++m)
+        energy += u(i,j,k,energyIdx(nmat,m));
+      return energy;
     }
 
     //! Compute allowable time step size

@@ -36,6 +36,7 @@
   #pragma clang diagnostic ignored "-Wsuggest-override"
   #pragma clang diagnostic ignored "-Wswitch-default"
   #pragma clang diagnostic ignored "-Wcast-function-type-strict"
+  #pragma clang diagnostic ignored "-Wnrvo"
 #elif defined(STRICT_GNUC)
   #pragma GCC diagnostic push
   #pragma GCC diagnostic ignored "-Wfloat-equal"

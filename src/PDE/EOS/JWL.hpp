@@ -14,7 +14,8 @@
 #ifndef JWL_h
 #define JWL_h
 
-#include "Data.hpp"
+#include "Exception.hpp"
+#include "Types.hpp"
 
 namespace inciter {
 

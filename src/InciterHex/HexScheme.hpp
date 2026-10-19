@@ -27,6 +27,7 @@
 #include "NoWarning/AMReX_DistributionMapping.hpp"
 #include "NoWarning/AMReX_Geometry.hpp"
 #include "NoWarning/AMReX_BCRec.hpp"
+#include "NoWarning/AMReX_Array.hpp"
 #include "NoWarning/AMReX_YAFluxRegister.hpp"
 #include "Types.hpp"
 #include "InciterHex/Options/Scheme.hpp"
@@ -84,6 +85,9 @@ class HexScheme {
     //! Const access to the primitive variable vector
     const amrex::MultiFab& primitiveVec() const { return self->primitiveVec(); }
 
+    //! Non-const access to the primitive variable vector
+    amrex::MultiFab& primitiveVec() { return self->primitiveVec(); }
+
     //! Compute allowable time step size
     tk::real dt() const { return self->dt(); }
 
@@ -121,6 +125,20 @@ class HexScheme {
     //! Update solution boundaries and primitives from the conserved state
     void updateBndryAndPrimitives() { self->updateBndryAndPrimitives(); }
 
+    //! Evaluate the PDE-specific AMR error estimate between neighboring cells
+    bool errorForAMR(
+      const amrex::Array4< const amrex::Real >& u,
+      const amrex::Array4< const amrex::Real >& p,
+      const amrex::GpuArray< int, 3 >& cell,
+      const amrex::GpuArray< int, 3 >& neighbor ) const
+    { return self->errorForAMR( u, p, cell, neighbor ); }
+
+    //! Compute the PDE-specific energy density used for diagnostics
+    tk::real totalEnergy(
+      const amrex::Array4< const amrex::Real >& u,
+      int i, int j, int k ) const
+    { return self->totalEnergy( u, i, j, k ); }
+
     //! Return the scheme's coarse-to-fine prolongation operator
     amrex::Interpolater* prolongation() const
     { return self->prolongation(); }
@@ -144,6 +162,7 @@ class HexScheme {
       virtual amrex::MultiFab& solutionVec() = 0;
       virtual const amrex::MultiFab& previousSolutionVec() const = 0;
       virtual const amrex::MultiFab& primitiveVec() const = 0;
+      virtual amrex::MultiFab& primitiveVec() = 0;
       virtual tk::real dt() const = 0;
       virtual std::size_t nstage() const = 0;
       virtual void beginStep() = 0;
@@ -157,6 +176,14 @@ class HexScheme {
       virtual const amrex::MultiFab& faceFlux( int dir ) const = 0;
       virtual amrex::MultiFab& faceRiemann( int dir ) = 0;
       virtual void updateBndryAndPrimitives() = 0;
+      virtual bool errorForAMR(
+        const amrex::Array4< const amrex::Real >& u,
+        const amrex::Array4< const amrex::Real >& p,
+        const amrex::GpuArray< int, 3 >& cell,
+        const amrex::GpuArray< int, 3 >& neighbor ) const = 0;
+      virtual tk::real totalEnergy(
+        const amrex::Array4< const amrex::Real >& u,
+        int i, int j, int k ) const = 0;
       virtual amrex::Interpolater* prolongation() const = 0;
       virtual std::vector< std::string > diagnosticNames() const = 0;
     };
@@ -178,6 +205,7 @@ class HexScheme {
       { return data.previousSolutionVec(); }
       const amrex::MultiFab& primitiveVec() const override
       { return data.primitiveVec(); }
+      amrex::MultiFab& primitiveVec() override { return data.primitiveVec(); }
       tk::real dt() const override { return data.dt(); }
       std::size_t nstage() const override { return data.nstage(); }
       void beginStep() override { data.beginStep(); }
@@ -197,6 +225,16 @@ class HexScheme {
       { return data.faceRiemann(dir); }
       void updateBndryAndPrimitives() override
       { data.updateBndryAndPrimitives(); }
+      bool errorForAMR(
+        const amrex::Array4< const amrex::Real >& u,
+        const amrex::Array4< const amrex::Real >& p,
+        const amrex::GpuArray< int, 3 >& cell,
+        const amrex::GpuArray< int, 3 >& neighbor ) const override
+      { return data.errorForAMR( u, p, cell, neighbor ); }
+      tk::real totalEnergy(
+        const amrex::Array4< const amrex::Real >& u,
+        int i, int j, int k ) const override
+      { return data.totalEnergy( u, i, j, k ); }
       amrex::Interpolater* prolongation() const override
       { return data.prolongation(); }
       std::vector< std::string > diagnosticNames() const override

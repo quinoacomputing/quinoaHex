@@ -13,7 +13,8 @@
 #ifndef StiffenedGas_h
 #define StiffenedGas_h
 
-#include "Data.hpp"
+#include "Exception.hpp"
+#include "Types.hpp"
 
 namespace inciter {
 
