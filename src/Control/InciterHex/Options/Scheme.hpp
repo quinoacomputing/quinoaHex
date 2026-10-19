@@ -21,11 +21,7 @@ namespace inciter {
 namespace ctr {
 
 //! Scheme types
-enum class SchemeType : uint8_t { DGP0
-                                , P0P1 
-                                , DGP1 
-                                , DGP2
-                                , FV };
+enum class SchemeType : uint8_t { FV };
 
 //! \brief Scheme options: outsource to base templated on enum type
 class Scheme : public tk::Toggle< SchemeType > {
@@ -39,17 +35,9 @@ class Scheme : public tk::Toggle< SchemeType > {
         //! Group, i.e., options, name
         "Scheme",
         //! Enums -> names (if defined, policy codes, if not, name)
-        { { SchemeType::DGP0, "dgp0" },
-          { SchemeType::P0P1, "p0p1" },
-          { SchemeType::DGP1, "dgp1" },
-          { SchemeType::DGP2, "dgp2" },
-          { SchemeType::FV, "fv" } },
+        { { SchemeType::FV, "fv" } },
         //! keywords -> Enums
-        { { "dgp0", SchemeType::DGP0 },
-          { "p0p1", SchemeType::P0P1 }, 
-          { "dgp1", SchemeType::DGP1 }, 
-          { "dgp2", SchemeType::DGP2 },
-          { "fv", SchemeType::FV } } ) {}
+        { { "fv", SchemeType::FV } } ) {}
 };
 
 } // ctr::

@@ -50,9 +50,9 @@ class HexScheme {
 
     //! \brief Constructor: create the discretization scheme configured by
     //!   the given scheme, PDE, and problem type
-    //! \details Only DGP0 is supported today, mapped to DGIMEX. Adding a
-    //!   second scheme later means adding one more concrete class and one
-    //!   more branch in HexScheme.cpp.
+    //! \details Only FV is supported today. Adding a second scheme later
+    //!   means adding one more concrete class and one more branch in
+    //!   HexScheme.cpp.
     explicit HexScheme( inciter::ctr::SchemeType scheme,
                         inciter::ctr::PDEType pde,
                         inciter::ctr::ProblemType problem,

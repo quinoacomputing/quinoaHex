@@ -28,11 +28,11 @@ HexScheme::makeConcept(
 //! \return Concept-model wrapping the configured discretization scheme
 // *****************************************************************************
 {
-  if (scheme == inciter::ctr::SchemeType::DGP0)
+  if (scheme == inciter::ctr::SchemeType::FV)
     return std::make_unique< Model< DGIMEX > >(
              DGIMEX( pde, problem, inputdeck ) );
 
-  Throw( "Unsupported scheme for inciterhex: only 'dgp0' is supported" );
+  Throw( "Unsupported scheme for inciterhex: only 'fv' is supported" );
 }
 
 HexScheme::HexScheme(

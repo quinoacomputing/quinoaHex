@@ -166,7 +166,7 @@ LuaParser::storeInputDeck(
   // ---------------------------------------------------------------------------
   using inciter::ctr::SchemeType;
   storeOptIfSpecd< SchemeType, inciter::ctr::Scheme >(
-    lua_ideck, "scheme", gideck.get< tag::scheme >(), SchemeType::DGP0);
+    lua_ideck, "scheme", gideck.get< tag::scheme >(), SchemeType::FV);
   storeOptIfSpecd< inciter::ctr::LimiterType, inciter::ctr::Limiter >(
     lua_ideck, "limiter", gideck.get< tag::limiter >(),
     inciter::ctr::LimiterType::NOLIMITER);
@@ -184,15 +184,11 @@ LuaParser::storeInputDeck(
   auto& ndof = gideck.get< tag::ndof >();
   auto& rdof = gideck.get< tag::rdof >();
   ndof = rdof = 1;
-  if (scheme == SchemeType::P0P1 || scheme == SchemeType::FV) {
+  if (scheme == SchemeType::FV) {
     ndof = 1; rdof = 4;
-  } else if (scheme == SchemeType::DGP1) {
-    ndof = rdof = 4;
-  } else if (scheme == SchemeType::DGP2) {
-    ndof = rdof = 10;
-  } else if (scheme != SchemeType::DGP0) {
-    Throw("Scheme type not configured in configure_scheme");
   }
+  else
+    Throw("Scheme type not configured in configure_scheme");
 
   // PDE options
   // ---------------------------------------------------------------------------

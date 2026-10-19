@@ -398,47 +398,12 @@ class InputDeck : public tk::TaggedTuple< ConfigMembers > {
         necessarily connected to the temporal discretization scheme. See
         Control/InciterHex/Options/Scheme.hpp for valid options.)", "string"});
 
-      keywords.insert({"dgp0",
-        "Select 1st-order discontinuous Galerkin discretization + Runge-Kutta",
-        R"(This keyword is used to select the first-order accurate discontinuous
-        Galerkin, DG(P0), spatial discretiztaion used in Inciter. As this is first
-        order accurate, it is intended for testing and debugging purposes only.
-        Selecting this spatial discretization also selects the Runge-Kutta scheme
-        for time discretization. See Control/InciterHex/Options/Scheme.hpp for other
-        valid options.)"});
-
-      keywords.insert({"p0p1",
-        "Select 2nd-order finite volume discretization + Runge-Kutta",
-        R"(This keyword is used to select the second-order accurate finite volume,
-        P0P1, spatial discretiztaion used in Inciter. This method uses a
-        least-squares procedure to reconstruct the second-order solution from the
-        first-order one. Selecting this spatial discretization also selects the
-        Runge-Kutta scheme for time discretization.
-        See Control/InciterHex/Options/Scheme.hpp for other valid options.)"});
-
-      keywords.insert({"dgp1",
-        "Select 2nd-order discontinuous Galerkin discretization + Runge-Kutta",
-        R"(This keyword is used to select the second-order accurate discontinuous
-        Galerkin, DG(P1), spatial discretiztaion used in Inciter. Selecting this
-        spatial discretization also selects the Runge-Kutta scheme for time
-        discretization. See Control/InciterHex/Options/Scheme.hpp for other
-        valid options.)"});
-
-      keywords.insert({"dgp2",
-        "Select 3nd-order discontinuous Galerkin discretization + Runge-Kutta",
-        R"(This keyword is used to select the third-order accurate discontinuous
-        Galerkin, DG(P2), spatial discretiztaion used in Inciter. Selecting this
-        spatial discretization also selects the Runge-Kutta scheme for time
-        discretization. See Control/InciterHex/Options/Scheme.hpp for other
-        valid options.)"});
-
       keywords.insert({"fv",
         "Select 2nd-order finite volume discretization + Runge-Kutta",
         R"(This keyword is used to select the second-order accurate finite volume,
-        P0P1, spatial discretiztaion used in Inciter. This method uses a
-        least-squares procedure to reconstruct the second-order solution from the
-        first-order one. See Control/InciterHex/Options/Scheme.hpp for other valid
-        options.)"});
+        spatial discretization used in Inciter. This method uses a least-squares
+        procedure to reconstruct the second-order solution from the first-order
+        one.)"});
 
       keywords.insert({"ndof", "Number of evolved solution DOFs",
         R"(The number of solution DOFs that are evolved.)", "uint"});
